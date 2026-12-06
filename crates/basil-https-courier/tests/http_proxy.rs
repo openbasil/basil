@@ -1032,6 +1032,9 @@ async fn tls_request(
         for certificate in rustls_pemfile::certs(&mut std::io::Cursor::new(authority)) {
             roots.add(certificate.unwrap()).unwrap();
         }
+        // ring is the only rustls provider the no-C-toolchain rule permits; the
+        // post-quantum key-exchange decision is basil-2bn5.
+        #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut client = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

@@ -26,7 +26,7 @@ keystore-backend = ["dep:basil-keystore-backend"]
 db-keystore = ["keystore-backend", "basil-keystore-backend/db-keystore"]
 onepassword = ["keystore-backend", "basil-keystore-backend/onepassword"]
 # In-place cloud KMS transit backends. AWS and GCP have large SDKs;
-aws-kms = ["dep:aws-config", "dep:aws-sdk-kms"]
+aws-kms = ["dep:aws-config", "dep:aws-sdk-kms", "dep:aws-smithy-http-client"]
 gcp-kms = ["dep:google-cloud-kms", "dep:google-cloud-gax"]
 unlock-age-yubikey = []
 unlock-bip39 = ["dep:bip39"]
@@ -45,8 +45,6 @@ basil-keystore-backend = { workspace = true, optional = true }
 basil-nats = { workspace = true }
 basil-proto = { workspace = true }
 
-# Direct dep only to enable `aes/zeroize` (round-key scrubbing) for aes-gcm.
-# aes = { workspace = true }
 aes-gcm = { workspace = true }
 aes-kw = { workspace = true }
 age = { workspace = true }
@@ -56,6 +54,7 @@ argon2 = { workspace = true }
 async-trait = { workspace = true }
 aws-config = { workspace = true, optional = true }
 aws-sdk-kms = { workspace = true, optional = true }
+aws-smithy-http-client = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, features = ["std"] }
 bip39 = { workspace = true, optional = true }

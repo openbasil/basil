@@ -613,10 +613,7 @@ impl ListenerRuntime {
         for (config, exchange) in prepared.exchanged {
             let prepared = PreparedRunningListener::from_exchange(config.clone(), exchange);
             let replacement = prepared.spawn(Arc::clone(&self.state), self.failure_tx.clone());
-            if let Some(old) = runtime
-                .running
-                .insert(config.listener_name.clone(), replacement)
-            {
+            if let Some(old) = runtime.running.insert(config.listener_name, replacement) {
                 retired.push(old);
             }
         }

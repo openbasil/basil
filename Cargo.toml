@@ -38,10 +38,8 @@ basil-nats = { version = "0.8.0-alpha.2", path = "crates/basil-nats" }
 basil-nats-bridge = { version = "0.8.0-alpha.2", path = "crates/basil-nats-bridge" }
 basil-proto = { version = "0.8.0-alpha.2", path = "crates/basil-proto" }
 
-# `aes` is depended on directly (alongside aes-gcm's own `zeroize` feature, which
-# only scrubs the GHASH key) so its `zeroize` feature zeroizes AES round-key
-# schedules on drop; `aes-gcm` does not forward it.
-# aes = { version = "0.9.3", default-features = false, features = ["zeroize"] }
+# aes-gcm 0.11's `zeroize` feature forwards to `aes/zeroize`, so AES round-key
+# schedules are scrubbed on drop without a direct `aes` dependency.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aes-kw = "0.3"
 age = { version = "=0.11.5", features = ["plugin"] }
@@ -49,13 +47,16 @@ anyhow = "1"
 argon2 = "0.6"
 async-nats = { version = "0.51.0", default-features = false, features = ["nkeys", "ring", "server_2_10", "server_2_11", "server_2_12", "server_2_14"] }
 async-trait = "0.1.92"
-# AWS KMS transit backend (feature `aws-kms`). No-C-toolchain constraint forbids
-# aws-lc-sys, so we must avoid the `default-https-client` feature (it forces
-# `aws-smithy-http-client/rustls-aws-lc`). The `rustls` feature instead routes to
-# `legacy-rustls-ring` (pure-Rust ring). Pinned to the version pair known to
-# resolve this way; older 1.x differ.
-aws-config = { version = "=1.12.0", default-features = false, features = ["rt-tokio"] }
-aws-sdk-kms = { version = "=1.123.0", default-features = false, features = ["rustls", "rt-tokio", "behavior-version-latest"] }
+# AWS KMS transit backend (feature `aws-kms`). The no-C-toolchain constraint
+# forbids aws-lc-sys, so the SDK's `default-https-client` feature (it forces
+# `aws-smithy-http-client/rustls-aws-lc`) stays off. The SDK's own `rustls`
+# feature is also off: it selects the legacy hyper 0.14 / rustls 0.21 client.
+# `aws_kms.rs` builds the HTTP client itself from `aws-smithy-http-client` with
+# `rustls-ring` (hyper 1, rustls 0.23, pure-Rust ring). The two SDK crates are
+# pinned as a pair; move them together.
+aws-config = { version = "=1.13.4", default-features = false, features = ["rt-tokio"] }
+aws-sdk-kms = { version = "=1.134.0", default-features = false, features = ["rt-tokio", "behavior-version-latest"] }
+aws-smithy-http-client = { version = "1.5.3", default-features = false, features = ["rustls-ring"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bip39 = "2"
@@ -206,6 +207,9 @@ missing_errors_doc = { level = "allow", priority = 0 }
 # remote-implementation symmetry; local implementations are synchronous by
 # design and legitimately contain no awaits.
 unused_async_trait_impl = { level = "allow", priority = 0 }
+# New in the 1.100 toolchain: it rewrites `assert!(x.is_empty())` into
+# `assert_eq!(x, [] as [T; 0])`, which reads worse and only applies to tests.
+assert_is_empty = { level = "allow", priority = 0 }
 # No-panic hardening (vault-g9n): the broker is an UNRESTARTABLE service. Any
 # runtime panic halts everything. These are `restriction`-group lints, set
 # individually at default priority so they coexist with the pedantic/nursery

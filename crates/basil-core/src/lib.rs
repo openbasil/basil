@@ -38,6 +38,9 @@ pub(crate) fn ensure_crypto_provider() {
     use std::sync::Once;
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
+        // ring is the only rustls provider the no-C-toolchain rule permits; the
+        // post-quantum key-exchange decision is basil-2bn5.
+        #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }

@@ -291,6 +291,9 @@ fn tls_acceptor_from_files(tls: &JwksTlsConfig) -> io::Result<tokio_rustls::TlsA
                 format!("parsing jwks tls private key: {err}"),
             )
         })?;
+    // ring is the only rustls provider the no-C-toolchain rule permits; the
+    // post-quantum key-exchange decision is basil-2bn5.
+    #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
     let server_config =
         RustlsServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
             .with_safe_default_protocol_versions()

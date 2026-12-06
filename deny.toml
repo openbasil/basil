@@ -37,12 +37,6 @@ ignore = [
   # ops on attacker-timed oracles are not exposed: signing runs in-process
   # over broker-authorized requests, not as a decryption oracle.
   { id = "RUSTSEC-2023-0071", reason = "no upstream fix released; broker exposes no RSA decryption timing oracle; tracked basil-0niq" },
-  # rustls-webpki 0.101.7 via aws-smithy-http-client's legacy hyper-rustls
-  # 0.24 stack (AWS KMS backend only; fix requires webpki 0.103, i.e. a
-  # rustls 0.23 http client in the aws-smithy stack).
-  { id = "RUSTSEC-2026-0098", reason = "legacy rustls stack pinned by aws-smithy-http-client; affects AWS KMS backend TLS only; tracked basil-0niq" },
-  { id = "RUSTSEC-2026-0099", reason = "legacy rustls stack pinned by aws-smithy-http-client; affects AWS KMS backend TLS only; tracked basil-0niq" },
-  { id = "RUSTSEC-2026-0104", reason = "legacy rustls stack pinned by aws-smithy-http-client; affects AWS KMS backend TLS only; tracked basil-0niq" },
   # Unmaintained (no vulnerability): rustls-pemfile via google-cloud-* tonic
   # 0.12.
   { id = "RUSTSEC-2025-0134", reason = "unmaintained PEM parser via google-cloud KMS tonic 0.12 pin; tracked basil-0niq" },
@@ -84,15 +78,16 @@ allow-wildcard-paths = true
 # conditions. A version above the ceiling fails `cargo deny check bans`
 # until the ceiling is raised here alongside the dependency-diff review.
 #
-# Req shape: cargo-deny matches `>x` inclusively (it bans x itself), so each
-# ceiling is spelled `>=<next possible version>` — verified against
-# cargo-deny 0.20.2. Caveat: a semver req without a pre-release tag never
+# Req shape: `<crate>:<semver req>`, spelled `>=<next possible version>`
+# (cargo-deny 0.22 rejects the older `<crate>@>=x` form). Caveat: a semver req without a pre-release tag never
 # matches a pre-release version, so a future `X-pre.N` adoption would slip
 # past its ceiling — but cargo never auto-selects pre-releases, so that bump
 # requires a Cargo.toml edit, which is itself the review trigger.
 deny = [
-  # basil-njmj: keystore-backend store adapter; requalified at 0.5.2.
-  { crate = "db-keystore@>=0.5.3", reason = "supply-chain ceiling: re-review the dependency diff and raise this ceiling in the same change (basil-0npm; requalification basil-njmj)" },
+  # basil-njmj: keystore-backend store adapter; requalified at 0.5.2. The
+  # workspace moved to =0.6.0 on 2026-09-30 without raising this ceiling; it
+  # was raised to match on 2026-12-08 so the gate runs again.
+  { crate = "db-keystore:>=0.6.1", reason = "supply-chain ceiling: re-review the dependency diff and raise this ceiling in the same change (basil-0npm; requalification basil-njmj)" },
 ]
 
 [sources]

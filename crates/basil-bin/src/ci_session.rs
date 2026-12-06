@@ -325,9 +325,13 @@ impl BootstrapInput {
             rustix::io::dup(std::io::stdin()).context("duplicating bootstrap stdin")?;
         let flags = rustix::fs::fcntl_getfl(&descriptor)?;
         rustix::fs::fcntl_setfl(&descriptor, flags | OFlags::NONBLOCK)?;
-        Ok(Self {
-            descriptor: AsyncFd::new(descriptor).context("registering bootstrap stdin")?,
-        })
+        // tokio 1.54.1 deprecates the safe constructor in favor of the unsafe
+        // `AsyncFd::register`, which the workspace's `unsafe_code = forbid`
+        // rules out. `OwnedFd` already meets that function's contract: it owns
+        // one open descriptor for its whole lifetime.
+        #[expect(deprecated, reason = "the replacement is an unsafe fn")]
+        let descriptor = AsyncFd::new(descriptor).context("registering bootstrap stdin")?;
+        Ok(Self { descriptor })
     }
 
     async fn read(&self, buffer: &mut [u8]) -> Result<usize> {
@@ -764,14 +768,12 @@ impl SessionSignals {
 
 struct NoAdapter;
 
-enum NoAdapterRequest {}
-
 impl TypedInvocationTransport for NoAdapter {
     const ADAPTER_NAME: &'static str = "none";
     const REGISTERED: bool = false;
     const REQUEST_MAX_BYTES: usize = 1;
     const RESPONSE_MAX_BYTES: usize = 1;
-    type Request = NoAdapterRequest;
+    type Request = std::convert::Infallible;
     type Response = ();
 
     fn decode_request(_bytes: &[u8]) -> Result<Self::Request, ()> {
@@ -1035,6 +1037,9 @@ fn install_rustls_provider() {
     use std::sync::Once;
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
+        // ring is the only rustls provider the no-C-toolchain rule permits; the
+        // post-quantum key-exchange decision is basil-2bn5.
+        #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
 }
@@ -1641,12 +1646,9 @@ mod tests {
         let (server, client) = UnixStream::pair().unwrap();
         let descriptor = rustix::io::dup(&server).unwrap();
         drop(server);
-        (
-            BootstrapInput {
-                descriptor: AsyncFd::new(descriptor).unwrap(),
-            },
-            client,
-        )
+        #[expect(deprecated, reason = "the replacement is an unsafe fn")]
+        let descriptor = AsyncFd::new(descriptor).unwrap();
+        (BootstrapInput { descriptor }, client)
     }
 
     #[tokio::test]
