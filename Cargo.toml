@@ -20,23 +20,23 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.0-alpha.1"
+version = "0.8.0-alpha.2"
 authors = ["info@openbasil.org"]
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/openbasil/basil"
 
 [workspace.dependencies]
-basil = { version = "0.8.0-alpha.1", path = "crates/basil-client" }
-basil-bin = { version = "0.8.0-alpha.1", path = "crates/basil-bin" }
-basil-core = { version = "0.8.0-alpha.1", path = "crates/basil-core", default-features = false }
-basil-cose = { version = "0.8.0-alpha.1", path = "crates/basil-cose" }
-basil-courier = { version = "0.8.0-alpha.1", path = "crates/basil-courier" }
-basil-https-courier = { version = "0.8.0-alpha.1", path = "crates/basil-https-courier" }
-basil-keystore-backend = { version = "0.8.0-alpha.1", path = "crates/basil-keystore-backend" }
-basil-nats = { version = "0.8.0-alpha.1", path = "crates/basil-nats" }
-basil-nats-bridge = { version = "0.8.0-alpha.1", path = "crates/basil-nats-bridge" }
-basil-proto = { version = "0.8.0-alpha.1", path = "crates/basil-proto" }
+basil = { version = "0.8.0-alpha.2", path = "crates/basil-client" }
+basil-bin = { version = "0.8.0-alpha.2", path = "crates/basil-bin" }
+basil-core = { version = "0.8.0-alpha.2", path = "crates/basil-core", default-features = false }
+basil-cose = { version = "0.8.0-alpha.2", path = "crates/basil-cose" }
+basil-courier = { version = "0.8.0-alpha.2", path = "crates/basil-courier" }
+basil-https-courier = { version = "0.8.0-alpha.2", path = "crates/basil-https-courier" }
+basil-keystore-backend = { version = "0.8.0-alpha.2", path = "crates/basil-keystore-backend" }
+basil-nats = { version = "0.8.0-alpha.2", path = "crates/basil-nats" }
+basil-nats-bridge = { version = "0.8.0-alpha.2", path = "crates/basil-nats-bridge" }
+basil-proto = { version = "0.8.0-alpha.2", path = "crates/basil-proto" }
 
 # `aes` is depended on directly (alongside aes-gcm's own `zeroize` feature, which
 # only scrubs the GHASH key) so its `zeroize` feature zeroizes AES round-key
@@ -47,7 +47,7 @@ aes-kw = "0.3"
 age = { version = "=0.11.5", features = ["plugin"] }
 anyhow = "1"
 argon2 = "0.6"
-async-nats = { version = "0.50.0", default-features = false, features = ["nkeys", "ring", "server_2_10", "server_2_11", "server_2_12", "server_2_14"] }
+async-nats = { version = "0.51.0", default-features = false, features = ["nkeys", "ring", "server_2_10", "server_2_11", "server_2_12", "server_2_14"] }
 async-trait = "0.1.92"
 # AWS KMS transit backend (feature `aws-kms`). No-C-toolchain constraint forbids
 # aws-lc-sys, so we must avoid the `default-https-client` feature (it forces
@@ -55,7 +55,7 @@ async-trait = "0.1.92"
 # `legacy-rustls-ring` (pure-Rust ring). Pinned to the version pair known to
 # resolve this way; older 1.x differ.
 aws-config = { version = "=1.12.0", default-features = false, features = ["rt-tokio"] }
-aws-sdk-kms = { version = "=1.122.0", default-features = false, features = ["rustls", "rt-tokio", "behavior-version-latest"] }
+aws-sdk-kms = { version = "=1.123.0", default-features = false, features = ["rustls", "rt-tokio", "behavior-version-latest"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bip39 = "2"
@@ -90,11 +90,11 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["http1"
 # pure-Rust RustCrypto stack (no C toolchain), matching this workspace. Without
 # it the crate cannot determine a provider and panics at sign/verify time.
 jsonwebtoken = { version = "11.1.0", features = ["rust_crypto"] }
-keyring-core = "1.0.0"
+keyring-core = "1.0.1"
 mimalloc = { version = "0.1.52", default-features = false }
-minicbor = { version = "2.3.0", default-features = false, features = ["alloc"] }
+minicbor = { version = "2.3.1", default-features = false, features = ["alloc"] }
 ml-dsa = { version = "0.1.1", features = ["zeroize"] }
-ml-kem = { version = "0.3.2", features = ["getrandom", "zeroize"] }
+ml-kem = { version = "0.3.3", features = ["getrandom", "zeroize"] }
 nkeys = { version = "0.4", features = ["xkeys"] }
 opentelemetry-appender-tracing = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["logs", "http-proto", "http-json", "grpc-tonic", "reqwest-blocking-client"] }
@@ -164,7 +164,7 @@ uuid = { version = "1", features = ["v4"] }
 x25519-dalek = { version = "3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
 x509-parser = "0.18"
 zero-secrets = "0.2.0"
-zeroize = { version = "1.9.0", default-features = false, features = ["derive", "alloc"] }
+zeroize = { version = "1.9.1", default-features = false, features = ["derive", "alloc"] }
 
 # TPM sealed-bundle unlock slot (basil-lpj, feature `unlock-tpm`). Pure-Rust, no
 # C build dependency: `tpm2-protocol` is a no_std, alloc-free, zero-dependency

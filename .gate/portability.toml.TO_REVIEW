@@ -1,0 +1,275 @@
+# Proposed by gate: one [[allowed]] entry per machine-local path it found.
+# Review each one. Prefer fixing the code: track the input in the repo,
+# or have a recipe produce it. Keep an entry only when the path is truly
+# machine-local by design (a secret, a mounted volume), replace its TODO
+# reason, and rename this file to .gate/portability.toml.
+
+[[allowed]]
+src = "clients/go/examples/cose-nats-telemetry/main.go"
+path = "/tmp/basil-cose-nats/agent.sock"
+reason = "TODO: why is /tmp/basil-cose-nats/agent.sock not an untracked input? (line 58)"
+
+[[allowed]]
+src = "clients/go/examples/cose-nats-telemetry/main.go"
+path = "/tmp/basil-cose-nats/fixtures"
+reason = "TODO: why is /tmp/basil-cose-nats/fixtures not an untracked input? (line 60)"
+
+[[allowed]]
+src = "clients/go/examples/secrets-and-aead/main.go"
+path = "/tmp/basil-secrets-aead/agent.sock"
+reason = "TODO: why is /tmp/basil-secrets-aead/agent.sock not an untracked input? (line 34)"
+
+[[allowed]]
+src = "clients/go/examples/stream-file-encryption/main.go"
+path = "/tmp/basil-stream-file/agent.sock"
+reason = "TODO: why is /tmp/basil-stream-file/agent.sock not an untracked input? (line 48)"
+
+[[allowed]]
+src = "clients/go/examples/web-service/main.go"
+path = "/tmp/basil-web-go/agent.sock"
+reason = "TODO: why is /tmp/basil-web-go/agent.sock not an untracked input? (line 31)"
+
+[[allowed]]
+src = "crates/basil-bin/src/client_cli.rs"
+path = "/tmp/key.der"
+reason = "TODO: why is /tmp/key.der not an untracked input? (line 1840)"
+
+[[allowed]]
+src = "crates/basil-bin/src/client_cli.rs"
+path = "/tmp/manifest.json"
+reason = "TODO: why is /tmp/manifest.json not an untracked input? (line 1846)"
+
+[[allowed]]
+src = "crates/basil-bin/src/client_cli.rs"
+path = "/tmp/b.der"
+reason = "TODO: why is /tmp/b.der not an untracked input? (line 2369)"
+
+[[allowed]]
+src = "crates/basil-bin/src/client_cli.rs"
+path = "/tmp/e.der"
+reason = "TODO: why is /tmp/e.der not an untracked input? (line 2375)"
+
+[[allowed]]
+src = "crates/basil-bin/src/client_cli.rs"
+path = "/tmp/basil-check-mode-no-agent.sock"
+reason = "TODO: why is /tmp/basil-check-mode-no-agent.sock not an untracked input? (line 2433)"
+
+[[allowed]]
+src = "crates/basil-bin/src/nix_cli.rs"
+path = "/tmp/private"
+reason = "TODO: why is /tmp/private not an untracked input? (line 658)"
+
+[[allowed]]
+src = "crates/basil-client/src/constants.rs"
+path = "/tmp/basil-agent.sock"
+reason = "TODO: why is /tmp/basil-agent.sock not an untracked input? (line 12)"
+
+[[allowed]]
+src = "crates/basil-core/src/agent_cli.rs"
+path = "/tmp/catalog.json"
+reason = "TODO: why is /tmp/catalog.json not an untracked input? (line 3998)"
+
+[[allowed]]
+src = "crates/basil-core/src/agent_cli.rs"
+path = "/tmp/policy.json"
+reason = "TODO: why is /tmp/policy.json not an untracked input? (line 4000)"
+
+[[allowed]]
+src = "crates/basil-core/src/agent_cli.rs"
+path = "/tmp/bundle.sealed"
+reason = "TODO: why is /tmp/bundle.sealed not an untracked input? (line 4002)"
+
+[[allowed]]
+src = "crates/basil-core/src/core/reload.rs"
+path = "/tmp/basil-reload-listener-"
+reason = "TODO: why is /tmp/basil-reload-listener- not an untracked input? (line 1318)"
+
+[[allowed]]
+src = "crates/basil-core/src/core/reload.rs"
+path = "/tmp/basil-replaced.sock"
+reason = "TODO: why is /tmp/basil-replaced.sock not an untracked input? (line 1680)"
+
+[[allowed]]
+src = "crates/basil-core/src/core/reload.rs"
+path = "/tmp/basil-reload-impact-"
+reason = "TODO: why is /tmp/basil-reload-impact- not an untracked input? (line 1837)"
+
+[[allowed]]
+src = "crates/basil-core/src/core/reload.rs"
+path = "/tmp/basil-reload-blocked-"
+reason = "TODO: why is /tmp/basil-reload-blocked- not an untracked input? (line 1889)"
+
+[[allowed]]
+src = "crates/basil-core/src/core/reload.rs"
+path = "/tmp/basil-reload-rewire-"
+reason = "TODO: why is /tmp/basil-reload-rewire- not an untracked input? (line 1924)"
+
+[[allowed]]
+src = "crates/basil-core/src/demo.rs"
+path = "/tmp/basil-demo"
+reason = "TODO: why is /tmp/basil-demo not an untracked input? (line 191)"
+
+[[allowed]]
+src = "crates/basil-core/src/lib.rs"
+path = "/tmp/basil-agent.sock"
+reason = "TODO: why is /tmp/basil-agent.sock not an untracked input? (line 25)"
+
+[[allowed]]
+src = "crates/basil-tests/tests/ci_artifact_sign_qualification.rs"
+path = "/tmp/qualification-ca.pem"
+reason = "TODO: why is /tmp/qualification-ca.pem not an untracked input? (line 758)"
+
+[[allowed]]
+src = "crates/basil-tests/tests/ci_artifact_sign_qualification.rs"
+path = "/tmp/q"
+reason = "TODO: why is /tmp/q not an untracked input? (line 841)"
+
+[[allowed]]
+src = "crates/basil-tests/tests/ci_qualification_evidence_fixture.rs"
+path = "/tmp/client.json"
+reason = "TODO: why is /tmp/client.json not an untracked input? (line 664)"
+
+[[allowed]]
+src = ".github/workflows/ci.yml"
+path = "/tmp/bao.deb"
+reason = "TODO: why is /tmp/bao.deb not an untracked input? (line 175)"
+
+[[allowed]]
+src = ".github/workflows/ci.yml"
+path = "/tmp/vault.zip"
+reason = "TODO: why is /tmp/vault.zip not an untracked input? (line 186)"
+
+[[allowed]]
+src = ".github/workflows/release.yml"
+path = "~/.cargo/bin/dist"
+reason = "TODO: why is ~/.cargo/bin/dist not an untracked input? (line 72)"
+
+[[allowed]]
+src = ".github/workflows/release.yml"
+path = "~/.cargo/bin"
+reason = "TODO: why is ~/.cargo/bin not an untracked input? (line 132)"
+
+[[allowed]]
+src = ".github/workflows/release.yml"
+path = "~/.linuxbrew/bin"
+reason = "TODO: why is ~/.linuxbrew/bin not an untracked input? (line 340)"
+
+[[allowed]]
+src = "clients/go/scripts/interop-agent.sh"
+path = "/tmp/basil-go-interop.XXXXXX"
+reason = "TODO: why is /tmp/basil-go-interop.XXXXXX not an untracked input? (line 39)"
+
+[[allowed]]
+src = "crates/basil-tests/tests/oidc_verifier_go/vendor/github.com/go-jose/go-jose/v4/.travis.yml"
+path = "~/.local/bin"
+reason = "TODO: why is ~/.local/bin not an untracked input? (line 14)"
+
+[[allowed]]
+src = "crates/basil-tests/tests/oidc_verifier_go/vendor/golang.org/x/oauth2/.travis.yml"
+path = "~/gopath"
+reason = "TODO: why is ~/gopath not an untracked input? (line 7)"
+
+[[allowed]]
+src = "scripts/normalize-release-workflow.py"
+path = "~/.cargo/bin"
+reason = "TODO: why is ~/.cargo/bin not an untracked input? (line 22)"
+
+[[allowed]]
+src = "scripts/test-prefill-e2e.sh"
+path = "/tmp/sv-prefill-e2e.XXXXXX"
+reason = "TODO: why is /tmp/sv-prefill-e2e.XXXXXX not an untracked input? (line 52)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/basil-tpm-e2e.XXXXXX"
+reason = "TODO: why is /tmp/basil-tpm-e2e.XXXXXX not an untracked input? (line 138)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/catalog.json"
+reason = "TODO: why is /mnt/bundleout/catalog.json not an untracked input? (line 267)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/policy.json"
+reason = "TODO: why is /mnt/bundleout/policy.json not an untracked input? (line 268)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/b-tpm.sealed"
+reason = "TODO: why is /mnt/bundleout/b-tpm.sealed not an untracked input? (line 269)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/b-recov.sealed"
+reason = "TODO: why is /mnt/bundleout/b-recov.sealed not an untracked input? (line 277)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/pass"
+reason = "TODO: why is /mnt/bundleout/pass not an untracked input? (line 281)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/basilbin"
+reason = "TODO: why is /mnt/basilbin not an untracked input? (line 295)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout"
+reason = "TODO: why is /mnt/bundleout not an untracked input? (line 295)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/basilbin/basil"
+reason = "TODO: why is /mnt/basilbin/basil not an untracked input? (line 341)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/guest.env"
+reason = "TODO: why is /mnt/bundleout/guest.env not an untracked input? (line 342)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/chk"
+reason = "TODO: why is /tmp/chk not an untracked input? (line 351)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/ver"
+reason = "TODO: why is /tmp/ver not an untracked input? (line 361)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/backend-token"
+reason = "TODO: why is /tmp/backend-token not an untracked input? (line 370)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/s1"
+reason = "TODO: why is /tmp/s1 not an untracked input? (line 372)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/s2"
+reason = "TODO: why is /tmp/s2 not an untracked input? (line 377)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/agent-tpm.toml"
+reason = "TODO: why is /mnt/bundleout/agent-tpm.toml not an untracked input? (line 379)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/mnt/bundleout/agent-recov.toml"
+reason = "TODO: why is /mnt/bundleout/agent-recov.toml not an untracked input? (line 386)"
+
+[[allowed]]
+src = "scripts/tpm-unlock-e2e.sh"
+path = "/tmp/pex"
+reason = "TODO: why is /tmp/pex not an untracked input? (line 390)"
+
+[[allowed]]
+src = "examples/nix/basil-example.nix"
+path = "/tmp/basil-example.sock"
+reason = "TODO: why is /tmp/basil-example.sock not an untracked input? (line 219)"

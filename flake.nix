@@ -59,12 +59,10 @@
             }
             .${system};
 
+          rustToolchainHash = "sha256-W3A3rtdDaQW5yOvFr5JVTfngRUCKKUqPCPIW/3aH0nM=";
           toolchain = inputs.fenix.packages.${system}.fromToolchainFile {
             file = ./rust-toolchain.toml;
-            # To refresh after editing rust-toolchain.toml: set sha256 = "" (or
-            # lib.fakeHash), run `nix build` (or `nix develop`), and paste the
-            # `got:` sha256 the hash-mismatch error prints into this field.
-            sha256 = "sha256-p8h3Sl/YRByZfZTAKXdsvF6xEenXKrXSVvpphmZENH4=";
+            sha256 = rustToolchainHash;
           };
           toolchainNightly = inputs.fenix.packages.${system}.latest.toolchain;
           shellTools = with pkgs; [
