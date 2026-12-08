@@ -325,7 +325,13 @@ impl InvocationService for QualificationService {
             ));
         }
         if request.jkt == DECLINED_JKT {
-            return Err(Status::resource_exhausted("CHALLENGE_ISSUANCE_DECLINED"));
+            // The real broker's shape: prose message, reason in the detail.
+            return Err(basil_core::transport::broker_status(
+                tonic::Code::ResourceExhausted,
+                "CHALLENGE_ISSUANCE_DECLINED",
+                "get_invocation_challenge",
+                "challenge issuance declined; retry after backoff",
+            ));
         }
         if request.jkt != JKT && request.jkt != SATURATED_CHALLENGE_JKT {
             return Err(Status::invalid_argument("challenge thumbprint mismatch"));

@@ -27,6 +27,8 @@ tonic = { workspace = true }
 tower = { workspace = true }
 
 [dev-dependencies]
+prost = { workspace = true }
+prost-types = { workspace = true }
 tokio-stream = { workspace = true }
 
 [lints]

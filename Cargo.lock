@@ -1015,6 +1015,8 @@ version = "0.8.0-alpha.2"
 dependencies = [
  "basil-proto",
  "hyper-util",
+ "prost 0.14.6",
+ "prost-types 0.14.6",
  "rustix 1.1.6",
  "thiserror 2.0.21",
  "tokio",

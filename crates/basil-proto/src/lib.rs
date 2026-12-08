@@ -40,6 +40,27 @@ pub mod google {
 
 pub mod invocation;
 pub mod types;
+
+/// Return the stable reason token from the `BrokerErrorInfo` detail of a
+/// broker status, or `None` when the status carries no such detail.
+///
+/// The status message is human-readable text and is not a stable contract;
+/// clients must classify on this reason.
+#[must_use]
+pub fn broker_error_reason(status: &tonic::Status) -> Option<String> {
+    use prost::Message as _;
+
+    let rpc_status = google::rpc::Status::decode(status.details()).ok()?;
+    rpc_status.details.into_iter().find_map(|detail| {
+        if detail.type_url == "type.googleapis.com/basil.broker.v1.BrokerErrorInfo" {
+            broker::v1::BrokerErrorInfo::decode(detail.value.as_slice())
+                .ok()
+                .map(|info| info.reason)
+        } else {
+            None
+        }
+    })
+}
 pub use types::{
     AeadAlgorithm, CatalogEntry, CatalogKind, CiphertextEnvelope, KeyMaterial, KeyType,
 };

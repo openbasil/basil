@@ -68,6 +68,13 @@ SPDX-License-Identifier: Apache-2.0
   proc-macro-error2 are gone.
 - 2026-12-08 - the workspace allows the new `clippy::assert_is_empty` lint.
 - 2026-12-08 - the NATS courier qualification tests pin nats-server 2.15.3.
+- 2026-12-08 - the couriers report a declined challenge issuance as the
+  retryable `CHALLENGE_ISSUANCE_DECLINED` (HTTP 429) instead of
+  `BASIL_REJECTED` (HTTP 502). They now read the reason from the broker's
+  `BrokerErrorInfo` detail, where the broker has always put it, and retry a
+  decline up to three times (5, 10 and 20 ms apart) before reporting it, so
+  two challenge requests that arrive together no longer make one fail.
+  `basil_proto::broker_error_reason` exposes the reason lookup.
 
 ## 0.8.0-alpha.1
 

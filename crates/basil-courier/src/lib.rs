@@ -245,12 +245,29 @@ impl InvocationCourierClient {
         request.courier_observed_source = Some(courier_observed_source.to_owned());
         let deadline = tokio::time::Instant::now() + self.call_timeout;
         let mut client = self.fresh_verified_client(deadline).await?;
-        let call = client.get_invocation_challenge(request);
-        let response = tokio::time::timeout_at(deadline, call)
-            .await
-            .map_err(|_| CourierCallError::DeadlineBeforeForward)?
-            .map_err(|status| classify_challenge_status(&status))?;
-        Ok(response.into_inner())
+        // The broker declines instead of queueing when two issuance requests
+        // meet, so a decline is retried a bounded number of times after a
+        // short backoff before it is reported. Issuance is not a forward: no
+        // invocation has been consumed, so the retry is safe.
+        let mut backoff = CHALLENGE_DECLINE_BACKOFF.into_iter();
+        loop {
+            let call = client.get_invocation_challenge(request.clone());
+            let error = match tokio::time::timeout_at(deadline, call)
+                .await
+                .map_err(|_| CourierCallError::DeadlineBeforeForward)?
+            {
+                Ok(response) => return Ok(response.into_inner()),
+                Err(status) => classify_challenge_status(&status),
+            };
+            let (CourierCallError::ChallengeDeclined, Some(delay)) = (error, backoff.next()) else {
+                return Err(error);
+            };
+            let resume = tokio::time::Instant::now() + delay;
+            if resume >= deadline {
+                return Err(error);
+            }
+            tokio::time::sleep_until(resume).await;
+        }
     }
 
     /// Forward one opaque sealed invocation after rechecking capabilities.
@@ -412,9 +429,19 @@ fn classify_pre_forward_status(status: &Status) -> CourierCallError {
     }
 }
 
+/// Waits before each retry of a declined challenge issuance.
+const CHALLENGE_DECLINE_BACKOFF: [Duration; 3] = [
+    Duration::from_millis(5),
+    Duration::from_millis(10),
+    Duration::from_millis(20),
+];
+
 fn classify_challenge_status(status: &Status) -> CourierCallError {
     match status.code() {
-        Code::ResourceExhausted if status.message() == "CHALLENGE_ISSUANCE_DECLINED" => {
+        Code::ResourceExhausted
+            if basil_proto::broker_error_reason(status).as_deref()
+                == Some(basil_proto::invocation::REASON_CHALLENGE_ISSUANCE_DECLINED) =>
+        {
             CourierCallError::ChallengeDeclined
         }
         Code::DeadlineExceeded => CourierCallError::DeadlineBeforeForward,
@@ -1024,6 +1051,81 @@ mod tests {
         server.abort();
     }
 
+    /// The decline exactly as the broker sends it: prose in the message, the
+    /// stable reason in the `BrokerErrorInfo` detail.
+    fn broker_decline_status() -> Status {
+        use basil_proto::broker::v1::BrokerErrorInfo;
+        use basil_proto::google::rpc::Status as RpcStatus;
+        use prost::Message as _;
+
+        let message = "challenge issuance declined; retry after backoff";
+        let info = BrokerErrorInfo {
+            reason: "CHALLENGE_ISSUANCE_DECLINED".to_owned(),
+            op: "get_invocation_challenge".to_owned(),
+        };
+        let rpc = RpcStatus {
+            code: Code::ResourceExhausted as i32,
+            message: message.to_owned(),
+            details: vec![prost_types::Any {
+                type_url: "type.googleapis.com/basil.broker.v1.BrokerErrorInfo".to_owned(),
+                value: info.encode_to_vec(),
+            }],
+        };
+        Status::with_details(Code::ResourceExhausted, message, rpc.encode_to_vec().into())
+    }
+
+    #[test]
+    fn challenge_decline_is_classified_by_reason_detail_not_message() {
+        assert_eq!(
+            classify_challenge_status(&broker_decline_status()),
+            CourierCallError::ChallengeDeclined
+        );
+        assert_eq!(
+            classify_challenge_status(&Status::resource_exhausted("CHALLENGE_ISSUANCE_DECLINED")),
+            CourierCallError::BrokerRejected
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    async fn challenge_after_declines(declines: usize) -> (Result<(), CourierCallError>, usize) {
+        let service = TestInvocation::new(ListenerProfile::Courier as i32, true, 1);
+        service.challenge_declines.store(declines, Ordering::SeqCst);
+        let challenges = Arc::clone(&service.challenge_calls);
+        let mut fixture = SocketFixture::bind();
+        let policy = fixture.policy();
+        let server = fixture.serve(service);
+        let client = InvocationCourierClient::connect(
+            policy,
+            Duration::from_secs(2),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        let result = client
+            .get_challenge(
+                GetInvocationChallengeRequest {
+                    jkt: vec![1; 32],
+                    courier_observed_source: None,
+                },
+                "agent-a",
+            )
+            .await
+            .map(drop);
+        server.abort();
+        (result, challenges.load(Ordering::SeqCst))
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn declined_challenge_is_retried_then_reported_as_retryable() {
+        assert_eq!(challenge_after_declines(2).await, (Ok(()), 3));
+        let attempts = CHALLENGE_DECLINE_BACKOFF.len() + 1;
+        assert_eq!(
+            challenge_after_declines(usize::MAX).await,
+            (Err(CourierCallError::ChallengeDeclined), attempts)
+        );
+    }
+
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn replacement_after_capability_cannot_receive_operation_on_reconnect() {
@@ -1319,6 +1421,7 @@ mod tests {
         require_challenge: bool,
         version: u32,
         challenge_calls: Arc<AtomicUsize>,
+        challenge_declines: Arc<AtomicUsize>,
         invoke_calls: Arc<AtomicUsize>,
         capability_calls: Arc<AtomicUsize>,
         capability_delay_ms: Arc<AtomicUsize>,
@@ -1333,6 +1436,7 @@ mod tests {
                 require_challenge,
                 version,
                 challenge_calls: Arc::new(AtomicUsize::new(0)),
+                challenge_declines: Arc::new(AtomicUsize::new(0)),
                 invoke_calls: Arc::new(AtomicUsize::new(0)),
                 capability_calls: Arc::new(AtomicUsize::new(0)),
                 capability_delay_ms: Arc::new(AtomicUsize::new(0)),
@@ -1363,11 +1467,14 @@ mod tests {
             &self,
             request: Request<GetInvocationChallengeRequest>,
         ) -> Result<Response<GetInvocationChallengeResponse>, Status> {
-            self.challenge_calls.fetch_add(1, Ordering::SeqCst);
+            let call = self.challenge_calls.fetch_add(1, Ordering::SeqCst);
             assert_eq!(
                 request.into_inner().courier_observed_source.as_deref(),
                 Some("agent-a")
             );
+            if call < self.challenge_declines.load(Ordering::SeqCst) {
+                return Err(broker_decline_status());
+            }
             Ok(Response::new(GetInvocationChallengeResponse {
                 challenge: vec![2; 32],
                 generation: 1,

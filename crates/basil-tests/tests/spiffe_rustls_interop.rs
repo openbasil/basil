@@ -56,7 +56,7 @@ use std::sync::Arc;
 use basil_tests::{Engine, TRUST_DOMAIN, alloc_addr, boot_basil_with_svid_ttl, on_path};
 use rustls::pki_types::ServerName;
 use spiffe::{X509Source, X509SourceBuilder, X509SourceUpdates};
-use spiffe_rustls::{authorizer, mtls_client, mtls_server};
+use spiffe_rustls::{TlsStatus, authorizer, mtls_client, mtls_server};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_rustls::{TlsAcceptor, TlsConnector};
@@ -217,39 +217,73 @@ async fn assert_live_material_watcher(source: &X509Source, issued_id: &str) {
     };
     let initial_leaf = source_leaf_der(source);
     let mut updates = source.updated();
-    let (acceptor, connector) = tls_pair(source, &watcher_case);
-    let first = run_handshake(acceptor.clone(), connector.clone(), &watcher_case)
+    let pair = tls_pair(source, &watcher_case);
+    let first = run_handshake(&pair, &watcher_case)
         .await
         .expect("initial watcher handshake succeeds");
+    // The 4 s test SVID may already have rotated between reading the source
+    // and this handshake; both ends must still agree on one leaf.
     assert_eq!(
-        first.client_observed_server_leaf, initial_leaf,
-        "client saw the initial Basil leaf before rotation"
+        first.client_observed_server_leaf, first.server_observed_client_leaf,
+        "both ends saw the same Basil leaf before rotation"
     );
-    assert_eq!(
-        first.server_observed_client_leaf, initial_leaf,
-        "server saw the initial Basil leaf before rotation"
-    );
+    let initial_leaf = if first.client_observed_server_leaf == initial_leaf {
+        initial_leaf
+    } else {
+        first.client_observed_server_leaf
+    };
 
-    let rotated_leaf = wait_for_rotated_leaf(source, &mut updates, &initial_leaf).await;
-    let second =
-        wait_for_rotated_handshake(&acceptor, &connector, &watcher_case, &rotated_leaf).await;
+    wait_for_rotated_leaf(source, &mut updates, &initial_leaf).await;
+    let second = wait_for_rotated_handshake(&pair, &watcher_case, &initial_leaf).await;
     assert_eq!(
-        second.client_observed_server_leaf, rotated_leaf,
-        "client saw the rotated Basil leaf without rebuilding config"
-    );
-    assert_eq!(
-        second.server_observed_client_leaf, rotated_leaf,
-        "server saw the rotated Basil leaf without rebuilding config"
+        second.client_observed_server_leaf, second.server_observed_client_leaf,
+        "both ends saw the same rotated Basil leaf without rebuilding config"
     );
 }
 
 async fn handshake_case(source: &X509Source, case: &Case<'_>) {
     eprintln!("INTEROP(spiffe-rustls): case '{}'", case.name);
-    let (acceptor, connector) = tls_pair(source, case);
-    let _ = run_handshake(acceptor, connector, case).await;
+    let pair = tls_pair(source, case);
+    let _ = run_handshake(&pair, case).await;
 }
 
-fn tls_pair(source: &X509Source, case: &Case<'_>) -> (TlsAcceptor, TlsConnector) {
+/// Both ends of one case, with the status handle spiffe-rustls gives for each.
+struct TlsPair {
+    acceptor: TlsAcceptor,
+    connector: TlsConnector,
+    server_status: TlsStatus,
+    client_status: TlsStatus,
+}
+
+impl TlsPair {
+    /// Wait until both configs have applied the source's current revision, and
+    /// return that revision.
+    ///
+    /// spiffe-rustls 0.11 refuses a handshake on purpose while an accepted
+    /// source revision is not yet converted to TLS material, and the harness
+    /// rotates its 4 s SVID throughout the test.
+    async fn settled_revision(&self) -> u64 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let server = self.server_status.current();
+            let client = self.client_status.current();
+            if server.available
+                && client.available
+                && server.source_revision == client.source_revision
+            {
+                return server.source_revision;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "spiffe-rustls did not apply the Basil source revision: \
+                 server {server:?}, client {client:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    }
+}
+
+fn tls_pair(source: &X509Source, case: &Case<'_>) -> TlsPair {
     // spiffe-rustls builds standard rustls configs from a (cloneable, Arc-backed)
     // X509Source; both ends share the SAME live Basil source.
     let server_auth = authorizer::exact(case.server_allows.iter().copied())
@@ -273,16 +307,19 @@ fn tls_pair(source: &X509Source, case: &Case<'_>) -> (TlsAcceptor, TlsConnector)
         server_builder = server_builder.with_alpn_protocols([proto]);
         client_builder = client_builder.with_alpn_protocols([proto]);
     }
-    let server_cfg = server_builder
-        .build()
+    let (server_cfg, server_status) = server_builder
+        .build_with_status()
         .expect("spiffe-rustls ServerConfig builds");
-    let client_cfg = client_builder
-        .build()
+    let (client_cfg, client_status) = client_builder
+        .build_with_status()
         .expect("spiffe-rustls ClientConfig builds");
 
-    let acceptor = TlsAcceptor::from(Arc::new(server_cfg));
-    let connector = TlsConnector::from(Arc::new(client_cfg));
-    (acceptor, connector)
+    TlsPair {
+        acceptor: TlsAcceptor::from(Arc::new(server_cfg)),
+        connector: TlsConnector::from(Arc::new(client_cfg)),
+        server_status,
+        client_status,
+    }
 }
 
 struct HandshakeSuccess {
@@ -290,17 +327,55 @@ struct HandshakeSuccess {
     server_observed_client_leaf: Vec<u8>,
 }
 
-async fn run_handshake(
-    acceptor: TlsAcceptor,
-    connector: TlsConnector,
-    case: &Case<'_>,
-) -> Option<HandshakeSuccess> {
+/// What each end of one loopback handshake observed.
+struct Attempt {
+    /// `connect()` result: the server leaf and negotiated ALPN the client saw.
+    client: Result<(Vec<u8>, Option<Vec<u8>>), String>,
+    /// Whether the one-byte echo round-tripped after a successful connect.
+    echo: Result<(), String>,
+    /// `accept()` result: the negotiated ALPN and client leaf the server saw.
+    server: Result<(Option<Vec<u8>>, Vec<u8>), String>,
+}
+
+/// Run one handshake and evaluate it against the case.
+///
+/// An attempt counts only when the source revision was applied on both ends
+/// before it and is unchanged and still applied after it. An attempt that a
+/// rotation overlapped proves nothing in either direction and is repeated, so
+/// a failure with no rotation in flight still fails the test.
+async fn run_handshake(pair: &TlsPair, case: &Case<'_>) -> Option<HandshakeSuccess> {
+    const MAX_ATTEMPTS: usize = 8;
+    for _ in 0..MAX_ATTEMPTS {
+        let before = pair.settled_revision().await;
+        let attempt = handshake_once(pair).await;
+        let server = pair.server_status.current();
+        let client = pair.client_status.current();
+        let undisturbed = server.available
+            && client.available
+            && server.source_revision == before
+            && client.source_revision == before;
+        if undisturbed {
+            return evaluate(case, attempt);
+        }
+        eprintln!(
+            "INTEROP(spiffe-rustls): case '{}' overlapped a rotation; repeating",
+            case.name
+        );
+    }
+    panic!(
+        "{}: every one of {MAX_ATTEMPTS} handshakes overlapped a rotation",
+        case.name
+    );
+}
+
+async fn handshake_once(pair: &TlsPair) -> Attempt {
     let listener = TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind loopback listener");
     let addr = listener.local_addr().expect("listener local addr");
 
     // Server task: accept one connection, complete the TLS handshake, echo a byte.
+    let acceptor = pair.acceptor.clone();
     let server_task = tokio::spawn(async move {
         let (tcp, _) = listener.accept().await?;
         let mut tls = acceptor.accept(tcp).await?;
@@ -323,88 +398,92 @@ async fn run_handshake(
     // peer identity off the URI SAN, so any ServerName works against loopback.
     let server_name = ServerName::try_from("basil.example").expect("server name");
     let tcp = TcpStream::connect(addr).await.expect("tcp connect");
-    let client_res = connector.connect(server_name, tcp).await;
+    let (client, echo) = match pair.connector.connect(server_name, tcp).await {
+        Ok(mut tls) => {
+            let leaf = peer_leaf_der(
+                tls.get_ref()
+                    .1
+                    .peer_certificates()
+                    .expect("server certificate chain"),
+            );
+            let alpn = tls.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
+            let echo = async {
+                tls.write_all(b"x").await?;
+                let mut buf = [0u8; 1];
+                tls.read_exact(&mut buf).await?;
+                if &buf == b"x" {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("echoed byte differs"))
+                }
+            }
+            .await
+            .map_err(|e| e.to_string());
+            let _ = tls.shutdown().await;
+            (Ok((leaf, alpn)), echo)
+        }
+        Err(e) => (Err(e.to_string()), Err("no connection".to_owned())),
+    };
+    // Always drain the server task so it doesn't outlive the attempt.
+    let server = server_task
+        .await
+        .expect("server task join")
+        .map_err(|e| e.to_string());
+    Attempt {
+        client,
+        echo,
+        server,
+    }
+}
 
-    match &case.expect {
-        Expect::Success => {
-            let mut tls =
-                client_res.unwrap_or_else(|e| panic!("{}: client handshake: {e}", case.name));
-            let client_peer_leaf = peer_leaf_der(
-                tls.get_ref()
-                    .1
-                    .peer_certificates()
-                    .expect("server certificate chain"),
-            );
-            tls.write_all(b"x").await.expect("client write");
-            let mut buf = [0u8; 1];
-            tls.read_exact(&mut buf).await.expect("client read echo");
-            assert_eq!(&buf, b"x", "{}: echoed byte round-trips", case.name);
-            let _ = tls.shutdown().await;
-            let (_server_alpn, server_peer_leaf) = server_task
-                .await
-                .expect("server task join")
-                .unwrap_or_else(|e| panic!("{}: server accept: {e}", case.name));
-            Some(HandshakeSuccess {
-                client_observed_server_leaf: client_peer_leaf,
-                server_observed_client_leaf: server_peer_leaf,
-            })
-        }
-        Expect::SuccessAlpn(expected) => {
-            let mut tls =
-                client_res.unwrap_or_else(|e| panic!("{}: client handshake: {e}", case.name));
-            let client_peer_leaf = peer_leaf_der(
-                tls.get_ref()
-                    .1
-                    .peer_certificates()
-                    .expect("server certificate chain"),
-            );
-            let client_alpn = tls.get_ref().1.alpn_protocol().map(<[u8]>::to_vec);
-            assert_eq!(
-                client_alpn.as_deref(),
-                Some(*expected),
-                "{}: client negotiated the requested ALPN",
-                case.name
-            );
-            tls.write_all(b"x").await.expect("client write");
-            let mut buf = [0u8; 1];
-            tls.read_exact(&mut buf).await.expect("client read echo");
-            let _ = tls.shutdown().await;
-            let (server_alpn, server_peer_leaf) = server_task
-                .await
-                .expect("server task join")
-                .expect("server accept");
-            assert_eq!(
-                server_alpn.as_deref(),
-                Some(*expected),
-                "{}: server negotiated the requested ALPN",
-                case.name
-            );
-            Some(HandshakeSuccess {
-                client_observed_server_leaf: client_peer_leaf,
-                server_observed_client_leaf: server_peer_leaf,
-            })
-        }
+fn evaluate(case: &Case<'_>, attempt: Attempt) -> Option<HandshakeSuccess> {
+    let name = case.name;
+    let expected_alpn = match &case.expect {
+        Expect::Success => None,
+        Expect::SuccessAlpn(expected) => Some(*expected),
         Expect::ClientFails => {
             // The client rejected the server's SPIFFE ID: connect() must error.
-            client_res
-                .err()
-                .unwrap_or_else(|| panic!("{}: expected the client handshake to FAIL", case.name));
-            // Drain the server task so it doesn't outlive the case; its accept
-            // may have errored too (broken pipe / alert), which is fine here.
-            let _ = server_task.await;
-            None
+            // The server's accept may have errored too (broken pipe / alert).
+            assert!(
+                attempt.client.is_err(),
+                "{name}: expected the client handshake to FAIL"
+            );
+            return None;
         }
         Expect::ServerFails => {
             // The server rejected the client's SPIFFE ID: accept() must error.
-            // Drop the client side first so the server isn't blocked on I/O.
-            drop(client_res);
-            let server_res = server_task.await.expect("server task join");
-            server_res
-                .err()
-                .unwrap_or_else(|| panic!("{}: expected the server accept to FAIL", case.name));
-            None
+            assert!(
+                attempt.server.is_err(),
+                "{name}: expected the server accept to FAIL"
+            );
+            return None;
         }
+    };
+    let (client_peer_leaf, client_alpn) = attempt
+        .client
+        .unwrap_or_else(|e| panic!("{name}: client handshake: {e}"));
+    attempt
+        .echo
+        .unwrap_or_else(|e| panic!("{name}: echoed byte round-trips: {e}"));
+    let (server_alpn, server_peer_leaf) = attempt
+        .server
+        .unwrap_or_else(|e| panic!("{name}: server accept: {e}"));
+    if let Some(expected) = expected_alpn {
+        assert_eq!(
+            client_alpn.as_deref(),
+            Some(expected),
+            "{name}: client negotiated the requested ALPN"
+        );
+        assert_eq!(
+            server_alpn.as_deref(),
+            Some(expected),
+            "{name}: server negotiated the requested ALPN"
+        );
     }
+    Some(HandshakeSuccess {
+        client_observed_server_leaf: client_peer_leaf,
+        server_observed_client_leaf: server_peer_leaf,
+    })
 }
 
 fn source_leaf_der(source: &X509Source) -> Vec<u8> {
@@ -428,7 +507,7 @@ async fn wait_for_rotated_leaf(
     source: &X509Source,
     updates: &mut X509SourceUpdates,
     initial_leaf: &[u8],
-) -> Vec<u8> {
+) {
     let deadline = std::time::Duration::from_secs(12);
     tokio::time::timeout(deadline, async {
         loop {
@@ -436,35 +515,35 @@ async fn wait_for_rotated_leaf(
                 .changed()
                 .await
                 .expect("X509Source update channel stays open");
-            let leaf = source_leaf_der(source);
-            if leaf != initial_leaf {
-                return leaf;
+            if source_leaf_der(source) != initial_leaf {
+                return;
             }
         }
     })
     .await
-    .expect("Basil reissued an X.509-SVID before the rotation deadline")
+    .expect("Basil reissued an X.509-SVID before the rotation deadline");
 }
 
 async fn wait_for_rotated_handshake(
-    acceptor: &TlsAcceptor,
-    connector: &TlsConnector,
+    pair: &TlsPair,
     case: &Case<'_>,
-    rotated_leaf: &[u8],
+    initial_leaf: &[u8],
 ) -> HandshakeSuccess {
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
-        let handshake = run_handshake(acceptor.clone(), connector.clone(), case)
+        let handshake = run_handshake(pair, case)
             .await
             .expect("post-rotation watcher handshake succeeds");
-        if handshake.client_observed_server_leaf == rotated_leaf
-            && handshake.server_observed_client_leaf == rotated_leaf
+        // The SVID keeps rotating, so any leaf newer than the initial one
+        // proves the already-built configs follow the source.
+        if handshake.client_observed_server_leaf != initial_leaf
+            && handshake.server_observed_client_leaf != initial_leaf
         {
             return handshake;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "spiffe-rustls configs did not present the rotated Basil leaf before the deadline"
+            "spiffe-rustls configs did not present a rotated Basil leaf before the deadline"
         );
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
