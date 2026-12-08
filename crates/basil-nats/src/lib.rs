@@ -1288,7 +1288,7 @@ const fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 
-fn external_authorization_is_empty(value: &ExternalAuthorization) -> bool {
+const fn external_authorization_is_empty(value: &ExternalAuthorization) -> bool {
     value.auth_users.is_empty() && value.allowed_accounts.is_empty() && value.xkey.is_empty()
 }
 

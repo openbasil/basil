@@ -119,11 +119,11 @@ fn trust_key() -> TrustKey {
     use rsa::traits::PublicKeyParts as _;
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(8_019);
-    let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("generate Forgejo trust key");
+    let key = rsa::PrivateKey::new(&mut rng, 2048).expect("generate Forgejo trust key");
     let der = key.to_pkcs1_der().expect("encode Forgejo trust key");
     TrustKey {
         signer: EncodingKey::from_rsa_der(der.as_bytes()),
-        modulus: URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
+        modulus: URL_SAFE_NO_PAD.encode(key.n_bytes()),
     }
 }
 

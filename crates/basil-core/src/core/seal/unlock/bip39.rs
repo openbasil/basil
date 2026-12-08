@@ -13,7 +13,7 @@
 //! AES-256-GCM-wrap the given master KEK under it.
 
 use bip39::Mnemonic;
-use rand::RngCore;
+use rand::Rng;
 use zeroize::Zeroizing;
 
 use super::super::MasterKek;
@@ -58,7 +58,7 @@ impl Bip39Method {
     /// Returns [`UnlockError::Crypto`] if entropy generation fails.
     pub fn generate_phrase() -> Result<Zeroizing<String>, UnlockError> {
         let mut entropy = Zeroizing::new([0u8; 32]);
-        rand::rngs::OsRng.fill_bytes(entropy.as_mut());
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(entropy.as_mut());
         let mnemonic = Mnemonic::from_entropy(entropy.as_ref())
             .map_err(|e| UnlockError::Crypto(format!("bip39 generate: {e}")))?;
         Ok(Zeroizing::new(mnemonic.to_string()))
@@ -82,7 +82,7 @@ impl Bip39Method {
         argon2: Argon2Params,
     ) -> Result<(MethodParams, KekWrap), UnlockError> {
         let mut salt = [0u8; SALT_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut salt);
         let entropy = self.entropy()?;
         let slot_key = derive_slot_key(&entropy, &salt, argon2)?;
         let nonce = aead::fresh_nonce();

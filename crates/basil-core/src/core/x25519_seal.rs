@@ -36,7 +36,7 @@
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use hkdf::Hkdf;
-use rand::RngCore;
+use rand::Rng;
 use sha2::Sha256;
 #[cfg_attr(not(doc), allow(unused_imports))]
 use x25519_dalek::SharedSecret;
@@ -182,9 +182,9 @@ pub fn seal(
     // ZeroizeOnDrop under the `zeroize` feature). We build it from random bytes
     // we own so the ephemeral private is never observable.
     let mut eph_bytes = Zeroizing::new([0u8; PRIVATE_KEY_LEN]);
-    rand::thread_rng().fill_bytes(eph_bytes.as_mut_slice());
+    rand::rng().fill_bytes(eph_bytes.as_mut_slice());
     let mut nonce_bytes = [0u8; NONCE_LEN];
-    rand::thread_rng().fill_bytes(&mut nonce_bytes);
+    rand::rng().fill_bytes(&mut nonce_bytes);
     seal_with_parts(recipient_pub, plaintext, aad, &eph_bytes, nonce_bytes)
 }
 

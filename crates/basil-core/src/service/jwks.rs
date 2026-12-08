@@ -738,9 +738,9 @@ mod tests {
         }
 
         // RSA-2048 issuer (jsonwebtoken's ring backend requires >= 2048 bits).
-        let mut rng = rand::thread_rng();
-        let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-        let public = rsa::RsaPublicKey::from(&private);
+        let mut rng = rand::rng();
+        let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+        let public = rsa::PublicKey::from(&private);
         let private_pem = private.to_pkcs1_pem(LineEnding::LF).expect("pkcs1 pem");
         let public_der = public
             .to_public_key_der()
@@ -993,9 +993,9 @@ mod tests {
         /// A real RSA-2048 SPKI-DER public key (`jwk_for_public_key` parses it into
         /// the `n`/`e` JWK; the minter's ring backend also wants >= 2048 bits).
         fn rsa_public_der() -> Vec<u8> {
-            let mut rng = rand::thread_rng();
-            let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-            rsa::RsaPublicKey::from(&private)
+            let mut rng = rand::rng();
+            let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+            rsa::PublicKey::from(&private)
                 .to_public_key_der()
                 .expect("spki der")
                 .as_bytes()
@@ -1756,9 +1756,9 @@ mod tests {
                 me
             }
             fn add_version(&mut self) {
-                let mut rng = rand::thread_rng();
-                let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-                let public = rsa::RsaPublicKey::from(&private);
+                let mut rng = rand::rng();
+                let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+                let public = rsa::PublicKey::from(&private);
                 let private_pem = private
                     .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
                     .expect("pem");
@@ -1805,9 +1805,9 @@ mod tests {
             }
             async fn rotate(&self, _key_id: &str) -> Result<u32, BackendError> {
                 let mut v = self.versions.lock().expect("lock");
-                let mut rng = rand::thread_rng();
-                let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-                let public = rsa::RsaPublicKey::from(&private);
+                let mut rng = rand::rng();
+                let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+                let public = rsa::PublicKey::from(&private);
                 let private_pem = private
                     .to_pkcs1_pem(rsa::pkcs8::LineEnding::LF)
                     .expect("pem");

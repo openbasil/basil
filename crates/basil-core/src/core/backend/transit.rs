@@ -14,11 +14,10 @@ use aes_kw::cipher::KeyInit;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as B64;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
-use rand::RngCore;
+use rand::Rng;
 use rsa::pkcs8::DecodePublicKey;
-use rsa::{Oaep, RsaPublicKey};
+use rsa::{Oaep, PublicKey as RsaPublicKey};
 use serde_json::{Value, json};
-use sha2_legacy::Sha256 as RsaSha256;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -1274,7 +1273,7 @@ fn wrap_for_import(wrapping_pem: &str, target: &[u8]) -> Result<String, BackendE
 
     // Fresh ephemeral AES-256 key, used once to KWP-wrap the target.
     let mut aes_key = [0u8; WRAP_AES_LEN];
-    rand::thread_rng().fill_bytes(&mut aes_key);
+    rand::rng().fill_bytes(&mut aes_key);
 
     // AES-KWP output is ceil(len/8)*8 + 8 bytes (one extra semiblock for the IV).
     let mut wrapped_target = vec![0u8; target.len().div_ceil(8) * 8 + 8];
@@ -1285,7 +1284,7 @@ fn wrap_for_import(wrapping_pem: &str, target: &[u8]) -> Result<String, BackendE
 
     // RSA-OAEP-SHA256 wrap of the ephemeral AES key.
     let wrapped_aes = rsa_pub
-        .encrypt(&mut rand::thread_rng(), Oaep::new::<RsaSha256>(), &aes_key)
+        .encrypt(&mut rand::rng(), Oaep::<sha2::Sha256>::new(), &aes_key)
         .map_err(|e| BackendError::Backend(format!("rsa-oaep wrap failed: {e}")))?;
     // The ephemeral wrapping key has done its job; scrub it.
     aes_key.zeroize();
@@ -1801,7 +1800,10 @@ mod tests {
     fn es256_signature_converts_between_transit_der_and_jose_raw() {
         use p256::ecdsa::signature::Signer as _;
 
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let der_signature: p256::ecdsa::Signature = signing_key.sign(b"jwt-input");
         let der = der_signature.to_der();
 
@@ -1817,7 +1819,10 @@ mod tests {
     fn es384_signature_converts_between_transit_der_and_jose_raw() {
         use p384::ecdsa::signature::Signer as _;
 
-        let signing_key = p384::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p384::ecdsa::SigningKey as p384::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let der_signature: p384::ecdsa::Signature = signing_key.sign(b"jwt-input");
         let der = der_signature.to_der();
 
@@ -1833,7 +1838,10 @@ mod tests {
     fn es512_signature_converts_between_transit_der_and_jose_raw() {
         use p521::ecdsa::signature::Signer as _;
 
-        let signing_key = p521::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p521::ecdsa::SigningKey as p521::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let der_signature: p521::ecdsa::Signature = signing_key.sign(b"jwt-input");
         let der = der_signature.to_der();
 

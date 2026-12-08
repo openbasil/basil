@@ -63,9 +63,9 @@ fn corpus_keys() -> &'static CorpusKeys {
         use rsa::traits::PublicKeyParts as _;
         let generate = |seed: u64| {
             let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
-            let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("corpus keygen");
+            let key = rsa::PrivateKey::new(&mut rng, 2048).expect("corpus keygen");
             let der = key.to_pkcs1_der().expect("corpus key encodes");
-            let n = URL_SAFE_NO_PAD.encode(key.n().to_bytes_be());
+            let n = URL_SAFE_NO_PAD.encode(key.n_bytes());
             (EncodingKey::from_rsa_der(der.as_bytes()), n)
         };
         let (signer, signer_n) = generate(7);
@@ -463,7 +463,7 @@ fn signature_and_key_selection_fail_closed() {
             header
         },
         &base_claims(),
-        &EncodingKey::from_secret(b"guessable"),
+        &EncodingKey::from_secret(b"guessable").expect("HMAC test key"),
     )
     .expect("HS256 token encodes");
     assert_eq!(verify_token(&hs256), Err(FederationError::TokenRejected));

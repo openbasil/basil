@@ -7,7 +7,7 @@
 //! The passphrase is read by the caller from a file into a zeroizing buffer,
 //! KDF'd with Argon2id, and used to AES-256-GCM-unwrap the master KEK.
 
-use rand::RngCore;
+use rand::Rng;
 use zeroize::Zeroizing;
 
 use super::super::MasterKek;
@@ -49,7 +49,7 @@ impl PassphraseMethod {
         argon2: Argon2Params,
     ) -> Result<(MethodParams, KekWrap), UnlockError> {
         let mut salt = [0u8; SALT_LEN];
-        rand::rngs::OsRng.fill_bytes(&mut salt);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut salt);
         let slot_key = derive_slot_key(&self.passphrase, &salt, argon2)?;
         let nonce = aead::fresh_nonce();
         let aad = wrap_aad(header_aad, slot_id);

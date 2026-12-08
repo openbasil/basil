@@ -19,6 +19,7 @@ use std::sync::Mutex;
 
 use p256::SecretKey;
 use p256::ecdsa::{Signature, SigningKey, signature::Signer};
+use p256::elliptic_curve::Generate as _;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, thiserror::Error)]
@@ -57,7 +58,7 @@ impl LocalIdentity {
                 .map_err(|e| IdentityError::Key(e.to_string()))?;
             SigningKey::from(secret)
         } else {
-            let secret = SecretKey::random(&mut rand::thread_rng());
+            let secret = SecretKey::generate_from_rng(&mut rand::rng());
             let signing = SigningKey::from(secret.clone());
             fs::write(key_path, secret.to_bytes())?;
             #[cfg(unix)]
@@ -69,7 +70,7 @@ impl LocalIdentity {
         };
 
         let verifying = signing.verifying_key();
-        let encoded = verifying.to_encoded_point(false);
+        let encoded = verifying.to_sec1_point(false);
         let mut public_key = [0u8; 65];
         public_key.copy_from_slice(encoded.as_bytes());
         let key_id = hex::encode(Sha256::digest(public_key));

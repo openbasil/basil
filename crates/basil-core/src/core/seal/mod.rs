@@ -25,7 +25,7 @@ pub mod unlock;
 use std::ffi::{OsStr, OsString};
 use std::path::{Component, Path};
 
-use rand::RngCore as _;
+use rand::TryRng as _;
 use rustix::fd::OwnedFd;
 use zeroize::Zeroizing;
 
@@ -139,7 +139,10 @@ pub fn seal(payload: &CredBundle, specs: &[SlotSpec<'_>]) -> Result<Vec<u8>, Sea
     }
     let kek = MasterKek::generate();
     let mut bundle_id = [0u8; 16];
-    rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut bundle_id);
+    rand::Rng::fill_bytes(
+        &mut rand::rand_core::UnwrapErr(rand::rngs::SysRng),
+        &mut bundle_id,
+    );
 
     let header = Header {
         format_version: FORMAT_VERSION,
@@ -488,7 +491,7 @@ impl PinnedPath {
     }
 
     fn write_name(&self, destination: &OsStr, bytes: &[u8]) -> Result<(), SealError> {
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rngs::SysRng;
         self.write_name_with_fill(destination, bytes, &mut |entropy| {
             rng.try_fill_bytes(entropy)
                 .map_err(|_| SealError::Format("temporary-name randomness failed".into()))

@@ -49,7 +49,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use rand::RngCore;
+use rand::Rng;
 use serde::Serialize;
 
 use crate::catalog::BackendKind;
@@ -694,7 +694,7 @@ fn socket_check(socket: &str, mode: u32, group: Option<&str>) -> CheckResult {
 fn dir_is_writable(dir: &Path) -> bool {
     for _ in 0..8 {
         let mut random = [0u8; 16];
-        rand::rngs::OsRng.fill_bytes(&mut random);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut random);
         let name = format!(
             ".basil-doctor-{}-{}.tmp",
             std::process::id(),

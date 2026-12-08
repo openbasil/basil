@@ -18,7 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
 use rsa::pkcs1::{DecodeRsaPrivateKey, EncodeRsaPrivateKey};
 use rsa::pkcs8::{DecodePrivateKey, EncodePublicKey, LineEnding};
-use rsa::{RsaPrivateKey, RsaPublicKey};
+use rsa::{PrivateKey as RsaPrivateKey, PublicKey as RsaPublicKey};
 use serde::Serialize;
 use uuid::Uuid;
 use zeroize::Zeroizing;
@@ -54,7 +54,7 @@ impl SvidMinter {
         audience: impl Into<String>,
         ttl: Duration,
     ) -> Result<Self, BackendError> {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let private = RsaPrivateKey::new(&mut rng, RSA_BITS)
             .map_err(|e| BackendError::Backend(format!("rsa keygen: {e}")))?;
         Self::from_rsa_private(&private, spiffe_id, audience, ttl)
@@ -154,7 +154,7 @@ mod tests {
     /// 2048-bit RSA key: `jsonwebtoken` rejects sub-2048 keys for RS256 minting,
     /// so the `mint()` assertion needs at least this size.
     fn test_key() -> RsaPrivateKey {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen")
     }
 

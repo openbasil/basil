@@ -374,7 +374,7 @@ where
         public_key.as_ref(),
     )?;
     let mut nonce = [0u8; NONCE_LEN];
-    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut nonce);
+    rand::Rng::fill_bytes(&mut rand::rng(), &mut nonce);
     let ciphertext = encrypt(envelope_algorithm, &aead_key, &nonce, plaintext, aad)?;
     Ok(MlKemEnvelope {
         kem_algorithm,

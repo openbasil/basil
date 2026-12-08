@@ -23,11 +23,38 @@ SPDX-License-Identifier: Apache-2.0
   0.21), and the rustls-webpki 0.101 advisories from the dependency graph.
   aws-config moves to 1.13.4 and aws-sdk-kms to 1.134.0.
 
+- 2026-12-08 - moved the RustCrypto stack to its current major line: rsa 0.10
+  (constant-time arithmetic; resolves the Marvin timing advisory
+  RUSTSEC-2023-0071), p256, p384 and p521 0.14 with ecdsa 0.17, pkcs8 0.11,
+  rand 0.10, jsonwebtoken 12, ml-kem 0.3.4 and ml-dsa 0.1.2. This removes the
+  vulnerable crypto-bigint 0.5 (RUSTSEC-2026-0387) and ctutils 0.4.2
+  (RUSTSEC-2026-0385) and drops the `sha2` 0.10 alias that RSA-OAEP needed.
+  `cargo deny check` now passes with one accepted advisory: RUSTSEC-2026-0620
+  in curve25519-dalek 4.1.3, which reaches the graph through nkeys 0.4.5 and
+  applies only to builds with a nightly compiler.
+- 2026-12-08 - spiffe 0.19 and spiffe-rustls 0.11, which tighten offline
+  JWT-SVID verification (header fields, `nbf` and `exp` bounds, key
+  restrictions, a 2048-bit RSA minimum).
+- 2026-12-08 - ML-DSA and ML-KEM key generation returns a provider error when
+  the operating-system random source fails instead of panicking.
+
+### Breaking changes
+
+- 2026-12-08 - the minimum supported Rust version of `basil`, `basil-proto`
+  and `basil-nats` rises from 1.85 to 1.88. The fixed ctutils and ml-kem
+  releases need Rust 1.87.
+
 ### Changed
 
+- 2026-12-08 - age 0.13.0 replaces 0.11.5. It shares Basil's ml-kem 0.3 line,
+  removes the unmaintained proc-macro-error2 from the graph, and adds native
+  post-quantum identities (`age::pq`, ML-KEM-768 with X25519). The `age-x25519`
+  generate format and classic X25519 unlock recipients work as before; a
+  post-quantum generate format is `basil-ntf5`.
 - 2026-12-08 - `cargo deny check` runs again under cargo-deny 0.22: the
   db-keystore ceiling uses the `crate:req` form and matches the pinned 0.6.0,
-  and the three ignore entries for the removed AWS TLS stack are gone.
+  and the ignore entries for the removed AWS TLS stack, rsa 0.9 and
+  proc-macro-error2 are gone.
 - 2026-12-08 - the workspace allows the new `clippy::assert_is_empty` lint.
   rustls 0.23.48 deprecates its ring provider because it has no post-quantum
   key exchange; the nine call sites keep ring under `#[expect(deprecated)]`

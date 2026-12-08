@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use p256::elliptic_curve::sec1::ToEncodedPoint as _;
+use p256::elliptic_curve::sec1::ToSec1Point as _;
 use rsa::pkcs1::DecodeRsaPublicKey;
 use rsa::pkcs8::DecodePublicKey;
 use rsa::traits::PublicKeyParts;
@@ -274,8 +274,8 @@ fn jwk_for_public_key(public_key: &[u8], alg: SvidAlg) -> Result<Value, BackendE
             let key = decode_rsa_public_key(public_key)?;
             Ok(json!({
                 "kty": "RSA",
-                "n": URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
-                "e": URL_SAFE_NO_PAD.encode(key.e().to_bytes_be()),
+                "n": URL_SAFE_NO_PAD.encode(key.n_bytes()),
+                "e": URL_SAFE_NO_PAD.encode(key.e_bytes()),
                 "use": "sig",
                 "alg": alg.header_alg(),
                 "kid": kid,
@@ -283,7 +283,7 @@ fn jwk_for_public_key(public_key: &[u8], alg: SvidAlg) -> Result<Value, BackendE
         }
         SvidAlg::Es256 => {
             let key = decode_p256_public_key(public_key)?;
-            let encoded = key.to_encoded_point(false);
+            let encoded = key.to_sec1_point(false);
             let x = encoded.x().ok_or_else(|| {
                 BackendError::Protocol("P-256 public key has no x coordinate".into())
             })?;
@@ -302,7 +302,7 @@ fn jwk_for_public_key(public_key: &[u8], alg: SvidAlg) -> Result<Value, BackendE
         }
         SvidAlg::Es384 => {
             let key = decode_p384_public_key(public_key)?;
-            let encoded = key.to_encoded_point(false);
+            let encoded = key.to_sec1_point(false);
             let x = encoded.x().ok_or_else(|| {
                 BackendError::Protocol("P-384 public key has no x coordinate".into())
             })?;
@@ -332,17 +332,17 @@ pub fn jwt_svid_jwk_kid(public_key: &[u8], alg: SvidAlg) -> String {
     URL_SAFE_NO_PAD.encode(hasher.finalize())
 }
 
-fn decode_rsa_public_key(public_key: &[u8]) -> Result<rsa::RsaPublicKey, BackendError> {
+fn decode_rsa_public_key(public_key: &[u8]) -> Result<rsa::PublicKey, BackendError> {
     if let Ok(pem) = std::str::from_utf8(public_key)
         && pem.trim_start().starts_with("-----BEGIN ")
     {
-        return rsa::RsaPublicKey::from_public_key_pem(pem)
-            .or_else(|_| rsa::RsaPublicKey::from_pkcs1_pem(pem))
+        return rsa::PublicKey::from_public_key_pem(pem)
+            .or_else(|_| rsa::PublicKey::from_pkcs1_pem(pem))
             .map_err(|e| BackendError::Protocol(format!("RSA public key PEM is malformed: {e}")));
     }
 
-    rsa::RsaPublicKey::from_public_key_der(public_key)
-        .or_else(|_| rsa::RsaPublicKey::from_pkcs1_der(public_key))
+    rsa::PublicKey::from_public_key_der(public_key)
+        .or_else(|_| rsa::PublicKey::from_pkcs1_der(public_key))
         .map_err(|e| BackendError::Protocol(format!("RSA public key DER is malformed: {e}")))
 }
 
@@ -1326,9 +1326,9 @@ mod tests {
     fn jwt_svid_jwks_publishes_rs256_issuer_key() {
         use rsa::pkcs8::EncodePublicKey;
 
-        let mut rng = rand::thread_rng();
-        let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-        let public = rsa::RsaPublicKey::from(&private);
+        let mut rng = rand::rng();
+        let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+        let public = rsa::PublicKey::from(&private);
         let public_der = public.to_public_key_der().expect("public der");
 
         let bytes =
@@ -1339,8 +1339,8 @@ mod tests {
         assert_eq!(key["kty"], "RSA");
         assert_eq!(key["alg"], "RS256");
         assert_eq!(key["use"], "sig");
-        assert_eq!(key["n"], URL_SAFE_NO_PAD.encode(public.n().to_bytes_be()));
-        assert_eq!(key["e"], URL_SAFE_NO_PAD.encode(public.e().to_bytes_be()));
+        assert_eq!(key["n"], URL_SAFE_NO_PAD.encode(public.n_bytes()));
+        assert_eq!(key["e"], URL_SAFE_NO_PAD.encode(public.e_bytes()));
         assert_eq!(
             key["kid"],
             jwt_svid_jwk_kid(public_der.as_bytes(), SvidAlg::Rs256)
@@ -1351,10 +1351,13 @@ mod tests {
     fn jwt_svid_jwks_publishes_es256_issuer_key() {
         use p256::pkcs8::EncodePublicKey as _;
 
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let public = signing_key.verifying_key();
         let public_der = public.to_public_key_der().expect("public der");
-        let encoded = public.to_encoded_point(false);
+        let encoded = public.to_sec1_point(false);
         let x = encoded.x().expect("x coordinate");
         let y = encoded.y().expect("y coordinate");
 
@@ -1379,10 +1382,13 @@ mod tests {
     fn jwt_svid_jwks_publishes_es384_issuer_key() {
         use p384::pkcs8::EncodePublicKey as _;
 
-        let signing_key = p384::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p384::ecdsa::SigningKey as p384::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let public = signing_key.verifying_key();
         let public_der = public.to_public_key_der().expect("public der");
-        let encoded = public.to_encoded_point(false);
+        let encoded = public.to_sec1_point(false);
         let x = encoded.x().expect("x coordinate");
         let y = encoded.y().expect("y coordinate");
 
@@ -2167,9 +2173,9 @@ mod tests {
         use rsa::pkcs8::{EncodePublicKey, LineEnding};
 
         // RSA-2048 (jsonwebtoken's ring backend rejects keys below 2048 bits).
-        let mut rng = rand::thread_rng();
-        let private = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("rsa keygen");
-        let public = rsa::RsaPublicKey::from(&private);
+        let mut rng = rand::rng();
+        let private = rsa::PrivateKey::new(&mut rng, 2048).expect("rsa keygen");
+        let public = rsa::PublicKey::from(&private);
         let private_pem = private.to_pkcs1_pem(LineEnding::LF).expect("pkcs1 pem");
         let public_pem = public.to_public_key_pem(LineEnding::LF).expect("spki pem");
         let public_der = public
@@ -2241,7 +2247,10 @@ mod tests {
     fn p256_backend() -> P256Backend {
         use p256::pkcs8::{EncodePrivateKey as _, EncodePublicKey as _, LineEnding};
 
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let private_der = signing_key.to_pkcs8_der().expect("pkcs8 der");
         let public = signing_key.verifying_key();
         let public_der = public
@@ -2311,7 +2320,10 @@ mod tests {
     fn p384_backend() -> P384Backend {
         use p384::pkcs8::{EncodePrivateKey as _, EncodePublicKey as _, LineEnding};
 
-        let signing_key = p384::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p384::ecdsa::SigningKey as p384::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let private_der = signing_key.to_pkcs8_der().expect("pkcs8 der");
         let public = signing_key.verifying_key();
         let public_der = public

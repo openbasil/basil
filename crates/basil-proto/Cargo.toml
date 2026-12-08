@@ -13,7 +13,7 @@ keywords = ["basil", "grpc", "protobuf", "spiffe", "tonic"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Generated gRPC contracts for the Basil broker and SPIFFE Workload API."
 
 [dependencies]

@@ -358,11 +358,11 @@ fn trust_key() -> TrustKey {
     use rsa::traits::PublicKeyParts as _;
 
     let mut rng = rand::rngs::StdRng::seed_from_u64(0x51_4749);
-    let key = rsa::RsaPrivateKey::new(&mut rng, 2048).expect("generate provider trust key");
+    let key = rsa::PrivateKey::new(&mut rng, 2048).expect("generate provider trust key");
     let der = key.to_pkcs1_der().expect("encode provider trust key");
     TrustKey {
         signer: EncodingKey::from_rsa_der(der.as_bytes()),
-        modulus: URL_SAFE_NO_PAD.encode(key.n().to_bytes_be()),
+        modulus: URL_SAFE_NO_PAD.encode(key.n_bytes()),
         private_der: der.as_bytes().to_vec(),
     }
 }

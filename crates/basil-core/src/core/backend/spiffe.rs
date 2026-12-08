@@ -424,7 +424,7 @@ impl Backend for SpiffeVaultBackend {
 #[cfg(test)]
 mod tests {
     use super::{Backend, Duration, SpiffeConfig, SpiffeVaultBackend};
-    use rsa::RsaPrivateKey;
+    use rsa::PrivateKey as RsaPrivateKey;
     use rsa::pkcs8::{EncodePrivateKey, LineEnding};
 
     fn config() -> SpiffeConfig {
@@ -443,7 +443,7 @@ mod tests {
     /// `SpiffeSigner` cred path) and stamps the cred's SPIFFE id into the SVID.
     #[test]
     fn from_signer_builds_from_bundle_pem() {
-        let mut rng = rand::thread_rng();
+        let mut rng = rand::rng();
         let key = RsaPrivateKey::new(&mut rng, 1024).expect("rsa keygen");
         let pem = key.to_pkcs8_pem(LineEnding::LF).expect("pkcs8 pem");
 

@@ -20,7 +20,7 @@ use aes_gcm::{Aes256Gcm, Nonce as AesNonce};
 use basil::proto::{AeadAlgorithm, CiphertextEnvelope};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
 use ed25519_dalek::{Signature, Signer as _, SigningKey, Verifier as _, VerifyingKey};
-use rand::RngCore as _;
+use rand::Rng as _;
 use zeroize::Zeroizing;
 
 #[cfg(feature = "onepassword")]
@@ -178,7 +178,7 @@ pub fn encrypt_aead(
 ) -> Result<CiphertextEnvelope, CryptoError> {
     let key = key_from_slice(key)?;
     let mut nonce = [0u8; NONCE_LEN];
-    rand::thread_rng().fill_bytes(&mut nonce);
+    rand::rng().fill_bytes(&mut nonce);
     let aad = envelope_aad(algorithm, KEYSTORE_VERSION, aad);
     let ciphertext = match algorithm {
         AeadAlgorithm::Aes256Gcm => Aes256Gcm::new_from_slice(key.as_slice())
@@ -260,7 +260,7 @@ pub fn decrypt_aead(
 #[must_use]
 pub fn generate_key_material() -> Zeroizing<[u8; KEY_LEN]> {
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
-    rand::thread_rng().fill_bytes(key.as_mut_slice());
+    rand::rng().fill_bytes(key.as_mut_slice());
     key
 }
 

@@ -9,7 +9,7 @@
 
 use base64::Engine as _;
 use p256::ecdsa::{Signature as P256Signature, VerifyingKey as P256VerifyingKey};
-use p256::elliptic_curve::sec1::ToEncodedPoint as _;
+use p256::elliptic_curve::sec1::ToSec1Point as _;
 use p256::pkcs8::DecodePublicKey as _;
 use p384::ecdsa::{Signature as P384Signature, VerifyingKey as P384VerifyingKey};
 use p521::ecdsa::{Signature as P521Signature, VerifyingKey as P521VerifyingKey};
@@ -50,7 +50,7 @@ pub fn ed25519_public_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
 /// [`BackendError::Protocol`] when `der` is not a P-256 public-key SPKI.
 pub fn p256_sec1_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
     p256::PublicKey::from_public_key_der(der)
-        .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+        .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
         .map_err(|e| BackendError::Protocol(format!("P-256 public key SPKI is malformed: {e}")))
 }
 
@@ -61,7 +61,7 @@ pub fn p256_sec1_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
 /// [`BackendError::Protocol`] when `der` is not a P-384 public-key SPKI.
 pub fn p384_sec1_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
     p384::PublicKey::from_public_key_der(der)
-        .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+        .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
         .map_err(|e| BackendError::Protocol(format!("P-384 public key SPKI is malformed: {e}")))
 }
 
@@ -72,7 +72,7 @@ pub fn p384_sec1_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
 /// [`BackendError::Protocol`] when `der` is not a P-521 public-key SPKI.
 pub fn p521_sec1_from_spki(der: &[u8]) -> Result<Vec<u8>, BackendError> {
     p521::PublicKey::from_public_key_der(der)
-        .map(|key| key.to_encoded_point(false).as_bytes().to_vec())
+        .map(|key| key.to_sec1_point(false).as_bytes().to_vec())
         .map_err(|e| BackendError::Protocol(format!("P-521 public key SPKI is malformed: {e}")))
 }
 
@@ -296,16 +296,22 @@ mod tests {
 
     #[test]
     fn p256_spki_extracts_uncompressed_sec1() {
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let public = signing_key.verifying_key();
         let der = public.to_public_key_der().unwrap();
         let sec1 = p256_sec1_from_spki(der.as_bytes()).unwrap();
-        assert_eq!(sec1, public.to_encoded_point(false).as_bytes());
+        assert_eq!(sec1, public.to_sec1_point(false).as_bytes());
     }
 
     #[test]
     fn ecdsa_es256_converts_between_der_and_raw() {
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
         let der_signature: p256::ecdsa::Signature = signing_key.sign(b"jwt-input");
         let der = der_signature.to_der();
         let raw = ecdsa_der_to_raw(der.as_bytes(), SignOptions::Es256).unwrap();
@@ -316,8 +322,11 @@ mod tests {
 
     #[test]
     fn ecdsa_es256_raw_verifies_with_sec1_public_key() {
-        let signing_key = p256::ecdsa::SigningKey::random(&mut rand::thread_rng());
-        let public = signing_key.verifying_key().to_encoded_point(false);
+        let signing_key =
+            <p256::ecdsa::SigningKey as p256::elliptic_curve::Generate>::generate_from_rng(
+                &mut rand::rng(),
+            );
+        let public = signing_key.verifying_key().to_sec1_point(false);
         let signature: p256::ecdsa::Signature = signing_key.sign(b"jwt-input");
         let raw = signature.to_bytes();
 

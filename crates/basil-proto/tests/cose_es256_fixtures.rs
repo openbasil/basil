@@ -50,7 +50,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn unhex(s: &str) -> Vec<u8> {
-    assert!(s.len() % 2 == 0, "odd hex length");
+    assert!(s.len().is_multiple_of(2), "odd hex length");
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
@@ -132,14 +132,14 @@ fn high_s_sign1(mut bytes: Vec<u8>) -> Vec<u8> {
     let signature_offset = bytes.len() - SIG_LEN;
     let sig = p256::ecdsa::Signature::from_slice(&bytes[signature_offset..]).unwrap();
     assert!(
-        sig.normalize_s().is_none(),
+        sig.normalize_s() == sig,
         "Basil emits low-S ES256 signatures"
     );
     let (r, s) = sig.split_scalars();
     let high_s = -s;
     let high_sig = p256::ecdsa::Signature::from_scalars(r.to_repr(), high_s.to_repr()).unwrap();
     assert!(
-        high_sig.normalize_s().is_some(),
+        high_sig.normalize_s() != high_sig,
         "test mutation must produce high-S"
     );
     bytes[signature_offset..].copy_from_slice(&high_sig.to_bytes());

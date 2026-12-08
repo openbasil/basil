@@ -1173,8 +1173,7 @@ impl CryptoProvider for LocalSoftwareProvider<'_> {
     }
 
     async fn generate_key(&self, request: GenerateKey<'_>) -> Result<NewKey, ProviderError> {
-        use rand::RngCore as _;
-        use rand::rngs::OsRng;
+        use rand::TryRng as _;
 
         let algorithm = ml_dsa_algorithm(request.algorithm).ok_or_else(|| {
             unsupported(
@@ -1196,7 +1195,16 @@ impl CryptoProvider for LocalSoftwareProvider<'_> {
         // Fresh seed = the private key; it stays in a zeroizing buffer that wipes
         // on drop and is never returned, logged, or audited.
         let mut seed = Zeroizing::new([0u8; ml_dsa_sign::SEED_LEN]);
-        OsRng.fill_bytes(seed.as_mut_slice());
+        rand::rngs::SysRng
+            .try_fill_bytes(seed.as_mut_slice())
+            .map_err(|_| {
+                crypto_failed(
+                    CryptoProviderId::LocalSoftware,
+                    "generate_key",
+                    algorithm_token,
+                    "operating-system randomness failed",
+                )
+            })?;
         let public_key =
             ml_dsa_sign::public_from_seed(algorithm, seed.as_slice()).map_err(|_| {
                 crypto_failed(
@@ -1225,8 +1233,7 @@ impl CryptoProvider for LocalSoftwareProvider<'_> {
         &self,
         request: GenerateSealingKey<'_>,
     ) -> Result<NewKey, ProviderError> {
-        use rand::RngCore as _;
-        use rand::rngs::OsRng;
+        use rand::TryRng as _;
 
         let kem = request.algorithm;
         let algorithm_token = kem.token();
@@ -1243,7 +1250,16 @@ impl CryptoProvider for LocalSoftwareProvider<'_> {
         // key and stays in a zeroizing buffer; only the derived encapsulation
         // (public) key is returned.
         let mut seed = Zeroizing::new([0u8; ml_kem_envelope::SEED_LEN]);
-        OsRng.fill_bytes(seed.as_mut_slice());
+        rand::rngs::SysRng
+            .try_fill_bytes(seed.as_mut_slice())
+            .map_err(|_| {
+                crypto_failed(
+                    CryptoProviderId::LocalSoftware,
+                    "generate_sealing_key",
+                    algorithm_token,
+                    "operating-system randomness failed",
+                )
+            })?;
         let public_key = ml_kem_envelope::public_from_seed(seed.as_slice(), kem_to_core(kem))
             .map_err(|_| {
                 crypto_failed(

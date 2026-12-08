@@ -288,7 +288,7 @@ pub fn build_cekwrap_aad(suite_id: u8, stream_id: &[u8; STREAM_ID_LEN]) -> Vec<u
 ///
 /// The per-stream message key is unique per stream (derived from a fresh random
 /// salt), so a counter nonce is sufficient for `(key, nonce)` uniqueness.
-pub fn chunk_nonce(chunk_index: u64) -> [u8; NONCE_LEN] {
+pub const fn chunk_nonce(chunk_index: u64) -> [u8; NONCE_LEN] {
     let mut nonce = [0u8; NONCE_LEN];
     let index_bytes = chunk_index.to_be_bytes();
     // nonce[4..12] = index_bytes; written without indexing for the no-panic gate.

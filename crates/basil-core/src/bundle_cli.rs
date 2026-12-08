@@ -21,7 +21,7 @@ use crate::seal::{
 };
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
-use rand::RngCore as _;
+use rand::TryRng as _;
 use serde::Deserialize;
 use url::Url;
 use zero_secrets::{SecretArray, SecretString};
@@ -1360,7 +1360,7 @@ impl BundleTarget {
     }
 
     fn write_name(&self, destination: &OsStr, bytes: &[u8], label: &str) -> Result<()> {
-        let mut rng = rand::rngs::OsRng;
+        let mut rng = rand::rngs::SysRng;
         for _ in 0..32 {
             let mut entropy = [0u8; 8];
             rng.try_fill_bytes(&mut entropy)

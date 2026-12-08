@@ -1668,11 +1668,11 @@ mod tests {
     /// an `ed25519` issuer is now rejected at catalog load, basil-6o4). One RSA
     /// keypair backs both the mock backend's published public key and the
     /// `valid_jwt_svid` signer so validation round-trips under `RS256`.
-    fn test_issuer_key() -> &'static rsa::RsaPrivateKey {
+    fn test_issuer_key() -> &'static rsa::PrivateKey {
         use std::sync::LazyLock;
-        static KEY: LazyLock<rsa::RsaPrivateKey> = LazyLock::new(|| {
-            let mut rng = rand::thread_rng();
-            rsa::RsaPrivateKey::new(&mut rng, 2048).expect("test rsa keygen")
+        static KEY: LazyLock<rsa::PrivateKey> = LazyLock::new(|| {
+            let mut rng = rand::rng();
+            rsa::PrivateKey::new(&mut rng, 2048).expect("test rsa keygen")
         });
         &KEY
     }
@@ -1681,7 +1681,7 @@ mod tests {
     /// the validation `decoding_key` (RS256) consume (both accept SPKI PEM).
     fn test_public_key() -> Vec<u8> {
         use rsa::pkcs8::{EncodePublicKey, LineEnding};
-        rsa::RsaPublicKey::from(test_issuer_key())
+        rsa::PublicKey::from(test_issuer_key())
             .to_public_key_pem(LineEnding::LF)
             .expect("spki pem")
             .into_bytes()

@@ -33,7 +33,7 @@ use basil_proto::{
     AeadAlgorithm, CatalogEntry as WireCatalogEntry, CatalogKind, CiphertextEnvelope, KeyMaterial,
     KeyType,
 };
-use rand::RngCore;
+use rand::Rng;
 use uuid::Uuid;
 
 use zeroize::Zeroizing;
@@ -2301,7 +2301,7 @@ pub(crate) fn generate_value(spec: &GenerateSpec) -> Result<Vec<u8>, ManagerErro
     use base64::Engine as _;
     use std::fmt::Write as _;
 
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     match spec {
         GenerateSpec::AsciiPrintable { bytes } => {
             let mut out = Vec::with_capacity(*bytes as usize);
@@ -2329,6 +2329,10 @@ pub(crate) fn generate_value(spec: &GenerateSpec) -> Result<Vec<u8>, ManagerErro
             }
             Ok(out.into_bytes())
         }
+        #[expect(
+            deprecated,
+            reason = "the `age-x25519` catalog format stays; the post-quantum format is basil-ntf5"
+        )]
         GenerateSpec::AgeX25519 => Ok(age::x25519::Identity::generate()
             .to_string()
             .expose_secret()

@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use rand::RngCore as _;
+use rand::Rng as _;
 
 use crate::catalog::{
     AuthorizationDomain, BackendKind, BackendRef, Catalog, Class, Config, Engine, KeyAlgorithm,
@@ -922,7 +922,7 @@ fn build_config_toml(layout: &Layout) -> String {
 /// Random lowercase hex string of `bytes` entropy bytes (demo passphrase).
 fn random_hex(bytes: usize) -> String {
     let mut buf = vec![0u8; bytes];
-    rand::rngs::OsRng.fill_bytes(&mut buf);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut buf);
     let mut out = String::with_capacity(bytes * 2);
     for b in buf {
         let _ = write!(out, "{b:02x}");
@@ -936,7 +936,7 @@ fn random_hex(bytes: usize) -> String {
 fn random_dek() -> [u8; 32] {
     let mut dek = [0u8; 32];
     loop {
-        rand::rngs::OsRng.fill_bytes(&mut dek);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut dek);
         if !matches!(dek.last(), Some(b'\n' | b'\r')) {
             return dek;
         }

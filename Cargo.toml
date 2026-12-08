@@ -42,7 +42,7 @@ basil-proto = { version = "0.8.0-alpha.2", path = "crates/basil-proto" }
 # schedules are scrubbed on drop without a direct `aes` dependency.
 aes-gcm = { version = "0.11.1", default-features = false, features = ["aes", "alloc", "zeroize"] }
 aes-kw = "0.3"
-age = { version = "=0.11.5", features = ["plugin"] }
+age = { version = "=0.13.0", features = ["plugin"] }
 anyhow = "1"
 argon2 = "0.6"
 async-nats = { version = "0.51.0", default-features = false, features = ["nkeys", "ring", "server_2_10", "server_2_11", "server_2_12", "server_2_14"] }
@@ -90,12 +90,12 @@ hyper-util = { version = "0.1.21", default-features = false, features = ["http1"
 # jsonwebtoken 10&11 requires selecting a crypto backend; `rust_crypto` uses the
 # pure-Rust RustCrypto stack (no C toolchain), matching this workspace. Without
 # it the crate cannot determine a provider and panics at sign/verify time.
-jsonwebtoken = { version = "11.1.0", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 keyring-core = "1.0.1"
 mimalloc = { version = "0.1.52", default-features = false }
 minicbor = { version = "2.3.1", default-features = false, features = ["alloc"] }
-ml-dsa = { version = "0.1.1", features = ["zeroize"] }
-ml-kem = { version = "0.3.3", features = ["getrandom", "zeroize"] }
+ml-dsa = { version = "0.1.2", features = ["zeroize"] }
+ml-kem = { version = "0.3.4", features = ["getrandom", "zeroize"] }
 nkeys = { version = "0.4", features = ["xkeys"] }
 opentelemetry-appender-tracing = "0.33"
 opentelemetry-otlp = { version = "0.33", features = ["logs", "http-proto", "http-json", "grpc-tonic", "reqwest-blocking-client"] }
@@ -105,22 +105,22 @@ opentelemetry_sdk = { version = "0.33", features = ["logs"] }
 # feature signs deterministically per RFC 6979, pulling no RNG, which preserves
 # the wasm build). `p384`/`p521` are used only by the `std` `basil-core` crate,
 # so they keep their default features (needed for the full-message `Signer`).
-p256 = { version = "0.13", default-features = false, features = ["ecdsa"] }
-p384 = { version = "0.13", features = ["ecdsa"] }
-p521 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa"] }
+p384 = { version = "0.14", features = ["ecdsa"] }
+p521 = { version = "0.14", features = ["ecdsa"] }
 percent-encoding = "2.3"
-pkcs8 = "0.10"
+pkcs8 = "0.11"
 # proptest = "1.11.0"
 prost = "0.14.4"
 prost-types = "0.14.4"
-rand = "0.8"
+rand = "0.10"
 rand_core = "0.10.1"
 # reqwest 0.13's `rustls` feature forces the `aws-lc-rs` provider (a C build dep,
 # forbidden here); `rustls-no-provider` pulls rustls with its default `ring`
 # provider and no C toolchain. `default-features = false` drops the native-tls
 # (openssl) default path.
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-no-provider"] }
-rsa = { version = "0.9", features = ["pem"] }
+rsa = "0.10"
 rustix = { version = "1", features = ["fs", "process"] }
 rustls = { version = "0.23.45", default-features = false, features = ["ring", "std"] }
 rustls-pemfile = "2.2.0"
@@ -133,16 +133,13 @@ serde_json = { version = "1", default-features = false, features = ["alloc", "ar
 # stay encrypted and are never parsed as secrets.
 serde_yaml = "0.9"
 sha2 = { version = "0.11.1", default-features = false }
-# `rsa` 0.9 still implements OAEP against `digest` 0.10. Keep this narrow alias
-# until the stable `rsa` 0.10 line is available.
-sha2-legacy = { package = "sha2", version = "0.10", default-features = false }
 sha3 = { version = "0.12.0", default-features = false }
-spiffe = { version = "0.16", features = ["x509-source", "jwt-source"] }
+spiffe = { version = "0.19", features = ["x509-source", "jwt-source"] }
 # 0.8 hardening: peer leaves without `digitalSignature` KeyUsage are rejected
 # (`Error::InvalidLeaf`; Basil-issued SVIDs assert it — see
 # `spiffe_x509_svid_e2e`), and TLS session resumption is disabled by default in
 # both `mtls_server` and `mtls_client`.
-spiffe-rustls = "0.8"
+spiffe-rustls = "0.11"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "io-util", "time", "signal", "sync"] }

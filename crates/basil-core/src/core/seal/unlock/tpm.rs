@@ -292,7 +292,7 @@ mod active {
         use super::TpmPcrSelection;
         use super::UnlockError;
 
-        use rand::RngCore as _;
+        use rand::Rng as _;
         use sha2::{Digest, Sha256};
         use std::fs::{File, OpenOptions};
         use std::io::{Read, Write};
@@ -786,7 +786,7 @@ mod active {
         /// `TPM2_StartAuthSession` for a SHA-256 policy session; returns its handle.
         fn start_policy_session(dev: &mut TpmDevice) -> Result<u32, UnlockError> {
             let mut nonce = [0u8; 16];
-            rand::rngs::OsRng.fill_bytes(&mut nonce);
+            rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce);
             let command = TpmStartAuthSessionCommand {
                 handles: [
                     TpmHandle::new(TpmRh::Null.value()),

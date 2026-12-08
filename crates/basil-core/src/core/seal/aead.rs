@@ -11,7 +11,7 @@
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
-use rand::RngCore;
+use rand::Rng;
 use zeroize::Zeroizing;
 
 use super::SealError;
@@ -28,7 +28,7 @@ pub const NONCE_LEN: usize = 12;
 #[must_use]
 pub fn fresh_nonce() -> [u8; NONCE_LEN] {
     let mut nonce = [0u8; NONCE_LEN];
-    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut nonce);
     nonce
 }
 
@@ -36,7 +36,7 @@ pub fn fresh_nonce() -> [u8; NONCE_LEN] {
 #[must_use]
 pub fn fresh_key() -> Zeroizing<[u8; KEY_LEN]> {
     let mut key = Zeroizing::new([0u8; KEY_LEN]);
-    rand::rngs::OsRng.fill_bytes(key.as_mut());
+    rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(key.as_mut());
     key
 }
 

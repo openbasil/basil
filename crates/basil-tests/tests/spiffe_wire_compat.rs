@@ -17,7 +17,7 @@
 //! high-level client decodes and hides the wire bytes; the contract under test
 //! IS those bytes. The decoders mirror rust-spiffe's own parsing:
 //!   - `x509-parser` walks the leaf-first DER chain (`SAN` / `KeyUsage` / `BasicConstraints`),
-//!   - `pkcs8::PrivateKeyInfo::try_from` is the SAME call rust-spiffe makes on
+//!   - `pkcs8::PrivateKeyInfoRef::try_from` is the SAME call rust-spiffe makes on
 //!     `x509_svid_key` (see spiffe `cert::PrivateKey`), so a key that parses here
 //!     parses there.
 //!
@@ -54,7 +54,7 @@ use tonic::Request;
 use tonic::transport::{Channel, Endpoint, Uri};
 use tower::service_fn;
 
-use pkcs8::PrivateKeyInfo;
+use pkcs8::PrivateKeyInfoRef;
 use x509_parser::prelude::FromDer;
 use x509_parser::{
     certificate::X509Certificate, extensions::GeneralName, prelude::parse_x509_certificate,
@@ -230,7 +230,7 @@ async fn assert_fetch_x509svid_wire(client: &mut Client) {
         !entry.x509_svid_key.is_empty(),
         "X509SVID.x509_svid_key is non-empty"
     );
-    PrivateKeyInfo::try_from(entry.x509_svid_key.as_slice())
+    PrivateKeyInfoRef::try_from(entry.x509_svid_key.as_slice())
         .expect("X509SVID.x509_svid_key is unencrypted PKCS#8 DER (PrivateKeyInfo)");
 
     // bundle: concatenated DER CA bundle.

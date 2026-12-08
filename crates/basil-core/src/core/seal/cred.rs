@@ -12,7 +12,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rand::RngCore;
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use zero_secrets::{SecretArray, SecretBytes, SecretString};
 
@@ -61,7 +61,7 @@ impl CredBundle {
             return;
         }
         let mut seed = [0u8; 32];
-        rand::rngs::OsRng.fill_bytes(&mut seed);
+        rand::rand_core::UnwrapErr(rand::rngs::SysRng).fill_bytes(&mut seed);
         self.deposit.ingest_private_key = Some(SecretArray::new(seed));
     }
 

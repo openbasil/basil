@@ -13,7 +13,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 use ed25519_dalek::{Signer as _, SigningKey, VerifyingKey};
-use p256::ecdsa::signature::{Signer as _, Verifier as _};
+use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
@@ -175,7 +175,7 @@ impl Es256Signer {
     pub fn public_key_sec1(&self) -> Vec<u8> {
         self.key
             .verifying_key()
-            .to_encoded_point(false)
+            .to_sec1_point(false)
             .as_bytes()
             .to_vec()
     }
@@ -199,7 +199,7 @@ impl Signer for Es256Signer {
                 .map_err(|_| SignError::Provider {
                     message: alloc::string::String::from("ecdsa signing failed"),
                 })?;
-        let sig = sig.normalize_s().unwrap_or(sig);
+        let sig = sig.normalize_s();
         Signature::from_bytes(sig.to_bytes().to_vec()).map_err(|_| SignError::Provider {
             message: alloc::string::String::from("empty signature"),
         })
@@ -257,7 +257,7 @@ impl Verifier for P256Verifier {
         // wrong-length signature is rejected here.
         let sig = P256Signature::from_slice(signature.as_bytes())
             .map_err(|_| VerifyError::SignatureInvalid)?;
-        if sig.normalize_s().is_some() {
+        if sig.normalize_s() != sig {
             return Err(VerifyError::SignatureInvalid);
         }
         key.verify(sig_structure, &sig)

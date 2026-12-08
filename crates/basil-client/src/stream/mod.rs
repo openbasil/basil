@@ -36,7 +36,7 @@
 mod format;
 mod kem;
 
-use rand::RngCore;
+use rand::Rng;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use zeroize::Zeroizing;
 
@@ -154,7 +154,7 @@ pub enum CekSource {
 
 /// Fill `buf` with cryptographically secure random bytes from the OS RNG.
 pub(crate) fn fill_random(buf: &mut [u8]) {
-    let mut rng = rand::rngs::OsRng;
+    let mut rng = rand::rand_core::UnwrapErr(rand::rngs::SysRng);
     rng.fill_bytes(buf);
 }
 

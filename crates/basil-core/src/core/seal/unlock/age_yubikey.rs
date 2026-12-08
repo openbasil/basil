@@ -65,7 +65,8 @@ impl AgeYubikeyMethod {
                 "invalid age plugin name".to_string(),
             ));
         }
-        let identity = age::plugin::Identity::default_for_plugin(plugin_name);
+        let identity = age::plugin::Identity::default_for_plugin(plugin_name)
+            .map_err(|e| UnlockError::Unavailable(format!("age plugin {plugin_name}: {e}")))?;
         let plugin = age::plugin::IdentityPluginV1::new(plugin_name, &[identity], NoCallbacks)
             .map_err(|e| UnlockError::Unavailable(format!("age plugin {plugin_name}: {e}")))?;
         Ok(Self {
@@ -82,6 +83,10 @@ impl AgeYubikeyMethod {
     }
 
     /// Parse the recipient string into an age recipient (native or plugin).
+    #[expect(
+        deprecated,
+        reason = "existing classic X25519 recipients must keep unlocking their bundles"
+    )]
     fn parse_recipient(&self) -> Result<Box<dyn Recipient + Send>, UnlockError> {
         if let Ok(r) = age::x25519::Recipient::from_str(&self.recipient) {
             return Ok(Box::new(r));
@@ -194,6 +199,10 @@ impl UnlockMethod for AgeYubikeyMethod {
 }
 
 #[cfg(test)]
+#[expect(
+    deprecated,
+    reason = "the software tests exercise the classic X25519 recipients this slot still accepts"
+)]
 mod tests {
     use super::*;
     use crate::seal::format::Header;

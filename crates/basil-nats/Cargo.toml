@@ -13,7 +13,7 @@ keywords = ["nats", "jwt", "nkey", "ed25519", "no-std"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.85"
+rust-version = "1.88"
 description = "Generic, dependency-light builder for NATS account/user JWTs (ed25519-nkey) where signing is delegated to an external signer (e.g. a key held in a vault/HSM)."
 
 # This crate's own source is `#![no_std]` + `extern crate alloc` (see the `std`
