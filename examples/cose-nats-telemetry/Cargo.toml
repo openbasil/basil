@@ -24,7 +24,7 @@ basil-cose = { path = "../../crates/basil-cose" }
 basil-nats = { path = "../../crates/basil-nats" }
 
 anyhow = "1"
-async-nats = { version = "0.51.0", default-features = false, features = ["ring", "nkeys"] }
+async-nats = { version = "0.53.0", default-features = false, features = ["ring", "nkeys"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3"
 serde_json = "1"

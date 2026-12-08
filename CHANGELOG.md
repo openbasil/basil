@@ -51,6 +51,12 @@ SPDX-License-Identifier: Apache-2.0
   post-quantum identities (`age::pq`, ML-KEM-768 with X25519). The `age-x25519`
   generate format and classic X25519 unlock recipients work as before; a
   post-quantum generate format is `basil-ntf5`.
+- 2026-12-08 - async-nats 0.53, bip39 3, tpm2-protocol 1.0.2 (no source
+  change from the reviewed 1.0.0), rcgen 0.14.12 in basil-tests, and
+  ed25519-dalek 3 and x25519-dalek 3 in the examples. Manifest floors rise to
+  the fixed releases: rustls 0.23.48, hyper 1.13.1, tonic 0.14.9, prost
+  0.14.6, sha2 0.11.3, zeroize 1.9.2, getrandom 0.4.4, toml 1.2.3,
+  keyring-core 1.1.0.
 - 2026-12-08 - `cargo deny check` runs again under cargo-deny 0.22: the
   db-keystore ceiling uses the `crate:req` form and matches the pinned 0.6.0,
   and the ignore entries for the removed AWS TLS stack, rsa 0.9 and

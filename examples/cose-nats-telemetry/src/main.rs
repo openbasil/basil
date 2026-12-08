@@ -210,7 +210,7 @@ async fn run(socket: &str, nats_url: &str) -> Result<()> {
             "telemetry-publisher",
             Some(300),
             NatsUserPermissions {
-                pub_allow: vec![format!("{SUBJECT}")],
+                pub_allow: vec![SUBJECT.to_string()],
                 sub_allow: vec!["_INBOX.>".to_string()],
                 ..Default::default()
             },
@@ -225,7 +225,7 @@ async fn run(socket: &str, nats_url: &str) -> Result<()> {
             "telemetry-subscriber",
             Some(300),
             NatsUserPermissions {
-                sub_allow: vec![format!("{SUBJECT}")],
+                sub_allow: vec![SUBJECT.to_string()],
                 pub_allow: vec!["_INBOX.>".to_string()],
                 ..Default::default()
             },
