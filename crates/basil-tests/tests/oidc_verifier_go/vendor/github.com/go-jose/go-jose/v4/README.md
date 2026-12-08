@@ -29,7 +29,7 @@ libraries in other languages.
 ### Versions
 
 The forthcoming Version 5 will be released with several breaking API changes,
-and will require Golang's `encoding/json/v2`, which is currently requires
+and will require Golang's `encoding/json/v2`, which is currently requires 
 Go 1.25 built with GOEXPERIMENT=jsonv2.
 
 Version 4 is the current stable version:
@@ -50,7 +50,7 @@ the names in the [JSON Web Algorithms](https://dx.doi.org/10.17487/RFC7518)
 standard where possible. The Godoc reference has a list of constants.
 
 | Key encryption         | Algorithm identifier(s)                        |
-| :--------------------- | :--------------------------------------------- |
+|:-----------------------|:-----------------------------------------------|
 | RSA-PKCS#1v1.5         | RSA1_5                                         |
 | RSA-OAEP               | RSA-OAEP, RSA-OAEP-256                         |
 | AES key wrap           | A128KW, A192KW, A256KW                         |
@@ -61,23 +61,26 @@ standard where possible. The Godoc reference has a list of constants.
 
 <sup>1. Not supported in multi-recipient mode</sup>
 
-| Signing / MAC     | Algorithm identifier(s) |
-| :---------------- | :---------------------- |
-| RSASSA-PKCS#1v1.5 | RS256, RS384, RS512     |
-| RSASSA-PSS        | PS256, PS384, PS512     |
-| HMAC              | HS256, HS384, HS512     |
-| ECDSA             | ES256, ES384, ES512     |
-| Ed25519           | EdDSA<sup>2</sup>       |
+| Signing / MAC     | Algorithm identifier(s)                     |
+|:------------------|:--------------------------------------------|
+| RSASSA-PKCS#1v1.5 | RS256, RS384, RS512                         |
+| RSASSA-PSS        | PS256, PS384, PS512                         |
+| HMAC              | HS256, HS384, HS512                         |
+| ECDSA             | ES256, ES384, ES512                         |
+| Ed25519           | EdDSA<sup>2</sup>                           |
+| ML-DSA            | ML-DSA-44, ML-DSA-65, ML-DSA-87<sup>3</sup> |
 
 <sup>2. Only available in version 2 of the package</sup>
 
+<sup>3. Requires Go 1.27 or later</sup>
+
 | Content encryption | Algorithm identifier(s)                     |
-| :----------------- | :------------------------------------------ |
+|:-------------------|:--------------------------------------------|
 | AES-CBC+HMAC       | A128CBC-HS256, A192CBC-HS384, A256CBC-HS512 |
 | AES-GCM            | A128GCM, A192GCM, A256GCM                   |
 
 | Compression        | Algorithm identifiers(s) |
-| :----------------- | ------------------------ |
+|:-------------------|--------------------------|
 | DEFLATE (RFC 1951) | DEF                      |
 
 ### Supported key types
@@ -87,14 +90,17 @@ library, and can be passed to corresponding functions such as `NewEncrypter` or
 `NewSigner`. Each of these keys can also be wrapped in a JWK if desired, which
 allows attaching a key id.
 
-| Algorithm(s)      | Corresponding types                                                                                                                  |
-| :---------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| RSA               | *[rsa.PublicKey](https://pkg.go.dev/crypto/rsa/#PublicKey), *[rsa.PrivateKey](https://pkg.go.dev/crypto/rsa/#PrivateKey)             |
-| ECDH, ECDSA       | *[ecdsa.PublicKey](https://pkg.go.dev/crypto/ecdsa/#PublicKey), *[ecdsa.PrivateKey](https://pkg.go.dev/crypto/ecdsa/#PrivateKey)     |
-| EdDSA<sup>1</sup> | [ed25519.PublicKey](https://pkg.go.dev/crypto/ed25519#PublicKey), [ed25519.PrivateKey](https://pkg.go.dev/crypto/ed25519#PrivateKey) |
-| AES, HMAC         | []byte                                                                                                                               |
+| Algorithm(s)       | Corresponding types                                                                                                                  |
+|:-------------------|--------------------------------------------------------------------------------------------------------------------------------------|
+| RSA                | *[rsa.PublicKey](https://pkg.go.dev/crypto/rsa/#PublicKey), *[rsa.PrivateKey](https://pkg.go.dev/crypto/rsa/#PrivateKey)             |
+| ECDH, ECDSA        | *[ecdsa.PublicKey](https://pkg.go.dev/crypto/ecdsa/#PublicKey), *[ecdsa.PrivateKey](https://pkg.go.dev/crypto/ecdsa/#PrivateKey)     |
+| EdDSA<sup>1</sup>  | [ed25519.PublicKey](https://pkg.go.dev/crypto/ed25519#PublicKey), [ed25519.PrivateKey](https://pkg.go.dev/crypto/ed25519#PrivateKey) |
+| ML-DSA<sup>2</sup> | *[mldsa.PublicKey](https://pkg.go.dev/crypto/mldsa#PublicKey), *[mldsa.PrivateKey](https://pkg.go.dev/crypto/mldsa#PrivateKey)       |
+| AES, HMAC          | []byte                                                                                                                               |
 
 <sup>1. Only available in version 2 or later of the package</sup>
+
+<sup>2. Requires Go 1.27 or later</sup>
 
 ## Examples
 
