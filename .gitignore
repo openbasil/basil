@@ -28,3 +28,6 @@ CLAUDE.md
 .playwright-mcp/
 crates/basil-tests/tests/oidc_verifier_go/oidcverifier
 interop-tests/go-spiffe/basil-interop-go-spiffe
+
+# loopd run briefs: per-run scratch, never tracked
+.loop-dev/briefs/
