@@ -53,17 +53,7 @@ impl AwsKmsBackend {
     /// Infallible today (client construction does not perform I/O), but returns
     /// `Result` so credential/region resolution can fail closed in future.
     pub async fn new(region: &str, profile: &str) -> Result<Self, BackendError> {
-        // The SDK's bundled HTTPS clients are compiled out (they need either
-        // aws-lc or the legacy rustls 0.21 stack), so supply the hyper 1 /
-        // rustls 0.23 client with the pure-Rust ring provider. Without it the
-        // SDK has no connector and every KMS and credential call fails.
-        let http_client = aws_smithy_http_client::Builder::new()
-            .tls_provider(aws_smithy_http_client::tls::Provider::Rustls(
-                aws_smithy_http_client::tls::rustls_provider::CryptoMode::Ring,
-            ))
-            .build_https();
-        let mut loader =
-            aws_config::defaults(aws_config::BehaviorVersion::latest()).http_client(http_client);
+        let mut loader = aws_config::defaults(aws_config::BehaviorVersion::latest());
         if !region.is_empty() {
             loader = loader.region(Region::new(region.to_owned()));
         }

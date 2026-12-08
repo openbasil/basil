@@ -27,21 +27,18 @@ pub const DEFAULT_SOCKET_PATH: &str = "/tmp/basil-agent.sock";
 /// Ensure a process-wide default rustls [`CryptoProvider`](rustls::crypto::CryptoProvider)
 /// is installed before any `reqwest` client is built.
 ///
-/// `reqwest` is compiled with the `rustls-no-provider` feature (its `rustls`
-/// feature would pull in the `aws-lc-rs` C toolchain, which is forbidden here),
-/// so building a client panics unless a default provider is already installed.
-/// This daemon must never panic, so we install the pure-Rust `ring` provider
-/// (the same one used for the JWKS server and gRPC transport) exactly once. A
+/// `reqwest` is compiled with the `rustls-no-provider` feature, so building a
+/// client panics unless a default provider is already installed. This daemon
+/// must never panic, so we install the aws-lc-rs provider (the same one used
+/// for the JWKS server and gRPC transport; it offers the `X25519MLKEM768`
+/// post-quantum hybrid key exchange first) exactly once. A
 /// prior install by an embedder is fine and left untouched (the returned `Err`
 /// only signals that a provider was already set).
 pub(crate) fn ensure_crypto_provider() {
     use std::sync::Once;
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
-        // ring is the only rustls provider the no-C-toolchain rule permits; the
-        // post-quantum key-exchange decision is basil-2bn5.
-        #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }
 
@@ -116,3 +113,17 @@ pub use state::{
     BrokerLimits, BrokerState, DEFAULT_MAX_ENCRYPT_SIZE, DEFAULT_MAX_PAYLOAD_SIZE,
     DEFAULT_ROTATION_GRACE_VERSIONS, DEFAULT_SVID_TTL_SECS, Generation, INITIAL_GENERATION_ID,
 };
+
+#[cfg(test)]
+mod tests {
+    /// Guards the post-quantum transport decision (`basil-2bn5`): the provider
+    /// Basil installs must offer the ML-KEM hybrid key exchange first.
+    #[test]
+    fn tls_provider_prefers_post_quantum_key_exchange() {
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
+        assert_eq!(
+            provider.kx_groups.first().map(|group| group.name()),
+            Some(rustls::NamedGroup::X25519MLKEM768)
+        );
+    }
+}

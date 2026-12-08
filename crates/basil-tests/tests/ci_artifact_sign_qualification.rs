@@ -412,11 +412,8 @@ fn tls_acceptor(material: &TlsMaterial) -> tokio_rustls::TlsAcceptor {
     let key =
         PrivateKeyDer::from_pem_reader(&mut std::io::Cursor::new(material.server_key.as_bytes()))
             .expect("parse qualification server key");
-    // ring is the only rustls provider the no-C-toolchain rule permits; the
-    // post-quantum key-exchange decision is basil-2bn5.
-    #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
     let config = rustls::ServerConfig::builder_with_provider(
-        rustls::crypto::ring::default_provider().into(),
+        rustls::crypto::aws_lc_rs::default_provider().into(),
     )
     .with_safe_default_protocol_versions()
     .expect("qualification TLS protocol versions")

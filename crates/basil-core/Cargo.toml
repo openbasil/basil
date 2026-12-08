@@ -26,7 +26,7 @@ keystore-backend = ["dep:basil-keystore-backend"]
 db-keystore = ["keystore-backend", "basil-keystore-backend/db-keystore"]
 onepassword = ["keystore-backend", "basil-keystore-backend/onepassword"]
 # In-place cloud KMS transit backends. AWS and GCP have large SDKs;
-aws-kms = ["dep:aws-config", "dep:aws-sdk-kms", "dep:aws-smithy-http-client"]
+aws-kms = ["dep:aws-config", "dep:aws-sdk-kms"]
 gcp-kms = ["dep:google-cloud-kms", "dep:google-cloud-gax"]
 unlock-age-yubikey = []
 unlock-bip39 = ["dep:bip39"]
@@ -54,7 +54,6 @@ argon2 = { workspace = true }
 async-trait = { workspace = true }
 aws-config = { workspace = true, optional = true }
 aws-sdk-kms = { workspace = true, optional = true }
-aws-smithy-http-client = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 base64 = { workspace = true, features = ["std"] }
 bip39 = { workspace = true, optional = true }
@@ -91,7 +90,7 @@ reqwest = { workspace = true }
 rsa = { workspace = true }
 rustix = { workspace = true }
 # Not optional: `reqwest` (rustls-no-provider) always pulls rustls, and we must
-# install its `ring` crypto provider before building any client (see
+# install its aws-lc-rs crypto provider before building any client (see
 # `ensure_crypto_provider`). `http-tls` gates only the server-side tokio-rustls.
 rustls = { workspace = true }
 serde = { workspace = true, features = ["std"] }

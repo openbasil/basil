@@ -16,9 +16,14 @@ SPDX-License-Identifier: Apache-2.0
   (curve25519-dalek 5.1.0), RUSTSEC-2026-0592 (url 2.5.9), RUSTSEC-2026-0414
   and RUSTSEC-2026-0433 (pulldown-cmark 0.13.6), and RUSTSEC-2026-0486 (rustix
   1.1.6); rustls moves to 0.23.48.
+- 2026-12-08 - TLS uses the aws-lc-rs provider (1.19.0) in place of ring, with
+  rustls `prefer-post-quantum`: every Basil TLS client and server offers the
+  `X25519MLKEM768` hybrid key exchange first. This covers the HTTPS courier,
+  the JWKS and OIDC listener, outbound reqwest clients, the NATS bridge and
+  the AWS KMS client. The GCP KMS backend's pinned google-cloud-kms 0.6.0
+  stack still selects ring. Building Basil now needs a C compiler.
 - 2026-12-08 - the AWS KMS backend no longer links the legacy hyper 0.14 and
-  rustls 0.21 stack. It builds its HTTPS client from `aws-smithy-http-client`
-  with the pure-Rust ring provider on rustls 0.23, which removes
+  rustls 0.21 stack. It uses the SDK's hyper 1 and rustls 0.23 client, which removes
   RUSTSEC-2026-0258 (h2 0.3), RUSTSEC-2026-0346 and RUSTSEC-2026-0349 (rustls
   0.21), and the rustls-webpki 0.101 advisories from the dependency graph.
   aws-config moves to 1.13.4 and aws-sdk-kms to 1.134.0.
@@ -62,9 +67,7 @@ SPDX-License-Identifier: Apache-2.0
   and the ignore entries for the removed AWS TLS stack, rsa 0.9 and
   proc-macro-error2 are gone.
 - 2026-12-08 - the workspace allows the new `clippy::assert_is_empty` lint.
-  rustls 0.23.48 deprecates its ring provider because it has no post-quantum
-  key exchange; the nine call sites keep ring under `#[expect(deprecated)]`
-  until `basil-2bn5` decides the post-quantum TLS path.
+- 2026-12-08 - the NATS courier qualification tests pin nats-server 2.15.3.
 
 ## 0.8.0-alpha.1
 

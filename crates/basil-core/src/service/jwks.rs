@@ -291,26 +291,24 @@ fn tls_acceptor_from_files(tls: &JwksTlsConfig) -> io::Result<tokio_rustls::TlsA
                 format!("parsing jwks tls private key: {err}"),
             )
         })?;
-    // ring is the only rustls provider the no-C-toolchain rule permits; the
-    // post-quantum key-exchange decision is basil-2bn5.
-    #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
-    let server_config =
-        RustlsServerConfig::builder_with_provider(rustls::crypto::ring::default_provider().into())
-            .with_safe_default_protocol_versions()
-            .map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("selecting jwks tls protocol versions: {err}"),
-                )
-            })?
-            .with_no_client_auth()
-            .with_single_cert(certs, key)
-            .map_err(|err| {
-                io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("building jwks tls config: {err}"),
-                )
-            })?;
+    let server_config = RustlsServerConfig::builder_with_provider(
+        rustls::crypto::aws_lc_rs::default_provider().into(),
+    )
+    .with_safe_default_protocol_versions()
+    .map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("selecting jwks tls protocol versions: {err}"),
+        )
+    })?
+    .with_no_client_auth()
+    .with_single_cert(certs, key)
+    .map_err(|err| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("building jwks tls config: {err}"),
+        )
+    })?;
     Ok(tokio_rustls::TlsAcceptor::from(Arc::new(server_config)))
 }
 

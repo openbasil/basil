@@ -30,7 +30,7 @@ unlock-bip39 = ["basil-core/unlock-bip39"]
 base64 = { workspace = true, features = ["std"] }
 basil-core = { workspace = true, features = ["http", "unlock-age-yubikey", "unlock-bip39"] }
 rustix = { workspace = true }
-# Not a dev-dep: the shared harness (`src/lib.rs`) installs the pure-Rust `ring`
+# Not a dev-dep: the shared harness (`src/lib.rs`) installs the aws-lc-rs
 # rustls `CryptoProvider` before any test builds a `reqwest` client (see
 # `ensure_crypto_provider`). `reqwest` itself stays test-only below.
 rustls = { workspace = true }

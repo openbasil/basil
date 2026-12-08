@@ -335,10 +335,9 @@ fn ensure_binaries_built(root: &Path) {
     });
 }
 
-/// Install the process-wide pure-Rust `ring` rustls `CryptoProvider` exactly once.
+/// Install the process-wide aws-lc-rs rustls `CryptoProvider` exactly once.
 ///
-/// `reqwest` is compiled workspace-wide with `rustls-no-provider` (its `rustls`
-/// feature would pull the forbidden `aws-lc-rs` C toolchain), so building any
+/// `reqwest` is compiled workspace-wide with `rustls-no-provider`, so building any
 /// `reqwest` client (even for a plain `http` URL) panics unless a default
 /// provider is already installed. The daemon does this via `basil-core`'s own
 /// `ensure_crypto_provider`, but the live tests build `reqwest` clients in their
@@ -350,10 +349,7 @@ pub fn ensure_crypto_provider() {
     use std::sync::Once;
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
-        // ring is the only rustls provider the no-C-toolchain rule permits; the
-        // post-quantum key-exchange decision is basil-2bn5.
-        #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     });
 }
 

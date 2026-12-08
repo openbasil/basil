@@ -1424,10 +1424,7 @@ async fn load_tls(listener: &ListenerConfig) -> Result<Option<TlsAcceptor>, Conf
     if certificates.is_empty() {
         return Err(ConfigError::InvalidTls);
     }
-    // ring is the only rustls provider the no-C-toolchain rule permits; the
-    // post-quantum key-exchange decision is basil-2bn5.
-    #[expect(deprecated, reason = "ring provider kept until basil-2bn5 is decided")]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut server = rustls::ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|_| ConfigError::InvalidTls)?
