@@ -1,22 +1,23 @@
 diff --git a/src/libutil-tests/external-signer.cc b/src/libutil-tests/external-signer.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a9d1f6bfd
+index 0000000000000000000000000000000000000000..723145642e9fbae3a9dda0f7d2f571af3ed26d0a
 --- /dev/null
 +++ b/src/libutil-tests/external-signer.cc
-@@ -0,0 +1,771 @@
+@@ -0,0 +1,813 @@
 +#include "nix/util/signature/external-signer.hh"
 +#include "nix/util/file-system.hh"
 +#include "nix/util/file-descriptor.hh"
 +#include "nix/util/unix-domain-socket.hh"
 +#include "nix/util/error.hh"
++#include "nix/util/signature/local-keys.hh"
 +
 +#include <gtest/gtest.h>
 +#include <nlohmann/json.hpp>
-+#include <sodium.h>
 +
 +#include <algorithm>
 +#include <cerrno>
 +#include <cstdlib>
++#include <cstring>
 +#include <fstream>
 +#include <functional>
 +#include <limits>
@@ -34,6 +35,31 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +namespace nix::externalSigner {
 +
 +namespace {
++
++struct TestSigningKey
++{
++    SecretKey secretKey;
++    std::array<uint8_t, 32> publicKey;
++};
++
++TestSigningKey generateTestSigningKey()
++{
++    auto secretKey = SecretKey::generate("cache");
++    const auto publicKey = secretKey.toPublicKey();
++    TestSigningKey result{.secretKey = std::move(secretKey), .publicKey{}};
++    EXPECT_EQ(publicKey.key.size(), result.publicKey.size());
++    std::memcpy(result.publicKey.data(), publicKey.key.data(), result.publicKey.size());
++    return result;
++}
++
++std::array<uint8_t, 64> signTestFingerprint(const SecretKey & secretKey, std::string_view fingerprint)
++{
++    const auto signature = secretKey.signDetached(fingerprint);
++    std::array<uint8_t, 64> result{};
++    EXPECT_EQ(signature.sig.size(), result.size());
++    std::memcpy(result.data(), signature.sig.data(), result.size());
++    return result;
++}
 +
 +constexpr std::string_view canonicalFingerprint =
 +    "1;/nix/store/00000000000000000000000000000000-hello;sha256:0000000000000000000000000000000000000000000000000000;1;";
@@ -567,9 +593,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +
 +TEST(external_signer, performsPinnedDescribeAndVerifiedSignExchanges)
 +{
-+    std::array<uint8_t, 32> publicKey{};
-+    std::array<uint8_t, 64> secretKey{};
-+    ASSERT_EQ(crypto_sign_keypair(publicKey.data(), secretKey.data()), 0);
++    const auto [secretKey, publicKey] = generateTestSigningKey();
 +    const std::array<uint8_t, 16> endpointId{0x42};
 +    const auto describeBody = encodeDescribeBody("cache", publicKey, endpointId);
 +    TestServer server({
@@ -586,15 +610,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +            EXPECT_EQ(decoded.publicKey, publicKey);
 +            EXPECT_EQ(decoded.endpointId, endpointId);
 +            EXPECT_EQ(decoded.fingerprint, canonicalFingerprint);
-+            std::array<uint8_t, 64> signature{};
-+            ASSERT_EQ(
-+                crypto_sign_detached(
-+                    signature.data(),
-+                    nullptr,
-+                    reinterpret_cast<const unsigned char *>(decoded.fingerprint.data()),
-+                    decoded.fingerprint.size(),
-+                    secretKey.data()),
-+                0);
++            const auto signature = signTestFingerprint(secretKey, decoded.fingerprint);
 +            const auto response = encodeSignBody("cache", publicKey, endpointId, signature);
 +            sendResponse(connection, request, MessageType::signPathInfoResponse, Status::ok, response);
 +        },
@@ -676,9 +692,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +
 +TEST(external_signer, deadlineFailureBeforeIdentityCommitLeavesDescribeRetryable)
 +{
-+    std::array<uint8_t, 32> publicKey{};
-+    std::array<uint8_t, 64> secretKey{};
-+    ASSERT_EQ(crypto_sign_keypair(publicKey.data(), secretKey.data()), 0);
++    const auto [secretKey, publicKey] = generateTestSigningKey();
 +    const std::array<uint8_t, 16> endpointId{0x42};
 +    const auto describeBody = encodeDescribeBody("cache", publicKey, endpointId);
 +    TestServer server({
@@ -688,15 +702,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +        [publicKey, secretKey, endpointId](
 +            Descriptor connection, const Header & request, std::span<const uint8_t> body) {
 +            const auto decoded = decodeSignPathInfoRequest(body);
-+            std::array<uint8_t, 64> signature{};
-+            ASSERT_EQ(
-+                crypto_sign_detached(
-+                    signature.data(),
-+                    nullptr,
-+                    reinterpret_cast<const unsigned char *>(decoded.fingerprint.data()),
-+                    decoded.fingerprint.size(),
-+                    secretKey.data()),
-+                0);
++            const auto signature = signTestFingerprint(secretKey, decoded.fingerprint);
 +            const auto response = encodeSignBody("cache", publicKey, endpointId, signature);
 +            sendResponse(connection, request, MessageType::signPathInfoResponse, Status::ok, response);
 +        },
@@ -721,9 +727,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +
 +TEST(external_signer, rejectsEndpointReplacementAfterDescribe)
 +{
-+    std::array<uint8_t, 32> publicKey{};
-+    std::array<uint8_t, 64> secretKey{};
-+    ASSERT_EQ(crypto_sign_keypair(publicKey.data(), secretKey.data()), 0);
++    const auto [secretKey, publicKey] = generateTestSigningKey();
 +    const std::array<uint8_t, 16> firstEndpoint{0x11};
 +    const std::array<uint8_t, 16> replacementEndpoint{0x22};
 +    const auto describeBody = encodeDescribeBody("cache", publicKey, firstEndpoint);
@@ -734,15 +738,7 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +        [publicKey, secretKey, replacementEndpoint](
 +            Descriptor connection, const Header & request, std::span<const uint8_t> body) {
 +            const auto decoded = decodeSignPathInfoRequest(body);
-+            std::array<uint8_t, 64> signature{};
-+            ASSERT_EQ(
-+                crypto_sign_detached(
-+                    signature.data(),
-+                    nullptr,
-+                    reinterpret_cast<const unsigned char *>(decoded.fingerprint.data()),
-+                    decoded.fingerprint.size(),
-+                    secretKey.data()),
-+                0);
++            const auto signature = signTestFingerprint(secretKey, decoded.fingerprint);
 +            const auto response = encodeSignBody("cache", publicKey, replacementEndpoint, signature);
 +            sendResponse(connection, request, MessageType::signPathInfoResponse, Status::ok, response);
 +        },
@@ -772,53 +768,89 @@ index 0000000000000000000000000000000000000000..c5f71327a489cbe2350990fa0068b20a
 +    EXPECT_THROW(client.signPathInfoV1(canonicalFingerprint), Error);
 +}
 +
++namespace {
++
++/* Serve a valid identity, then return `signature` for every sign request, and
++   require the client to reject it at the signature check itself. */
++void expectSignatureRejectedUnderValidKey(
++    const std::array<uint8_t, 32> & publicKey, const std::array<uint8_t, 64> & signature)
++{
++    const std::array<uint8_t, 16> endpointId{0x42};
++    const auto describeBody = encodeDescribeBody("cache", publicKey, endpointId);
++    const auto signBody = encodeSignBody("cache", publicKey, endpointId, signature);
++    TestServer server({
++        [describeBody](Descriptor connection, const Header & request, std::span<const uint8_t>) {
++            sendResponse(connection, request, MessageType::describeKeyResponse, Status::ok, describeBody);
++        },
++        [signBody](Descriptor connection, const Header & request, std::span<const uint8_t>) {
++            sendResponse(connection, request, MessageType::signPathInfoResponse, Status::ok, signBody);
++        },
++    });
++    Client client(server.path);
++    static_cast<void>(client.describeKey());
++    try {
++        static_cast<void>(client.signPathInfoV1(canonicalFingerprint));
++        ADD_FAILURE() << "accepted a signature that does not verify";
++    } catch (const Error & e) {
++        EXPECT_NE(std::string_view(e.what()).find("returned an invalid Ed25519 signature"), std::string_view::npos)
++            << e.what();
++    }
++}
++
++} // namespace
++
++TEST(external_signer, rejectsTamperedSignatureUnderValidKey)
++{
++    const auto [secretKey, publicKey] = generateTestSigningKey();
++    auto signature = signTestFingerprint(secretKey, canonicalFingerprint);
++    signature[0] ^= 0x01;
++    expectSignatureRejectedUnderValidKey(publicKey, signature);
++}
++
++TEST(external_signer, rejectsSignatureOverDifferentFingerprintUnderValidKey)
++{
++    const auto [secretKey, publicKey] = generateTestSigningKey();
++    const std::string otherFingerprint = std::string(canonicalFingerprint) + "x";
++    expectSignatureRejectedUnderValidKey(publicKey, signTestFingerprint(secretKey, otherFingerprint));
++}
++
 +#endif
 +
 +} // namespace nix::externalSigner
 diff --git a/src/libutil-tests/meson.build b/src/libutil-tests/meson.build
-index 8c0b7a1e270f79df78272542e239a096e928f015..9b5e581d554775bd4c048b7966b2a63404e21142 100644
+index 9837dce6d8f775269f1756c9a457360013ef632f..4da355b1dcac32b83bfe48342127a3e45427e4a7 100644
 --- a/src/libutil-tests/meson.build
 +++ b/src/libutil-tests/meson.build
-@@ -39,6 +39,9 @@ deps_private += gmock
- zstd = dependency('libzstd', version : '>= 1.4.0')
- deps_private += zstd
- 
-+sodium = dependency('libsodium', 'sodium')
-+deps_private += sodium
-+
- if host_machine.system() == 'windows'
-   # Boost.ASIO needs this unconditionally.
-   socket = cxx.find_library('ws2_32')
-@@ -69,6 +72,7 @@ sources = files(
-   'config.cc',
-   'current-process.cc',
+@@ -47,6 +47,7 @@ sources = files(
+   'environment-variables.cc',
+   'error.cc',
    'executable-path.cc',
 +  'external-signer.cc',
    'file-content-address.cc',
    'file-descriptor.cc',
    'file-system-at.cc',
-@@ -134,6 +138,7 @@ test(
-   this_exe,
-   env : {
-     '_NIX_TEST_UNIT_DATA' : meson.current_source_dir() / 'data',
-+    '_NIX_TEST_EXTERNAL_SIGNER_CORPUS' : meson.current_source_dir() / '..' / '..' / 'tests' / 'functional' / 'nix-cache-signing' / 'path-info-v1.json',
-   },
-   protocol : 'gtest',
- )
-@@ -157,6 +162,7 @@ if host_machine.system() == 'linux'
-       ],
-       env : {
-         '_NIX_TEST_UNIT_DATA' : meson.current_source_dir() / 'data',
-+        '_NIX_TEST_EXTERNAL_SIGNER_CORPUS' : meson.current_source_dir() / '..' / '..' / 'tests' / 'functional' / 'nix-cache-signing' / 'path-info-v1.json',
-       },
-       protocol : 'gtest',
-     )
+@@ -152,6 +153,7 @@ if build_unit_tests
+     this_exe,
+     env : {
+       '_NIX_TEST_UNIT_DATA' : meson.current_source_dir() / 'data',
++      '_NIX_TEST_EXTERNAL_SIGNER_CORPUS' : meson.current_source_dir() / '..' / '..' / 'tests' / 'functional' / 'nix-cache-signing' / 'path-info-v1.json',
+     },
+     protocol : 'gtest',
+   )
+@@ -173,6 +175,7 @@ if build_unit_tests
+         ],
+         env : {
+           '_NIX_TEST_UNIT_DATA' : meson.current_source_dir() / 'data',
++          '_NIX_TEST_EXTERNAL_SIGNER_CORPUS' : meson.current_source_dir() / '..' / '..' / 'tests' / 'functional' / 'nix-cache-signing' / 'path-info-v1.json',
+         },
+         protocol : 'gtest',
+       )
 diff --git a/src/libutil/include/nix/util/meson.build b/src/libutil/include/nix/util/meson.build
-index 292ff607264cd8f0f580defc3a37694aac9efd61..e60737c1a780c99e4ec0b118d0a81d2c2b9d8387 100644
+index 2d98308f02a107c10b81fd28ae2d48986bcb71d9..523905dcb75cc0da3bf8b5b625fecd63226cb6e0 100644
 --- a/src/libutil/include/nix/util/meson.build
 +++ b/src/libutil/include/nix/util/meson.build
-@@ -79,6 +79,7 @@ headers = [ config_pub_h ] + files(
-   'repair-flag.hh',
+@@ -87,6 +87,7 @@ headers = [ config_pub_h ] + files(
+   'result.hh',
    'serialise.hh',
    'signals.hh',
 +  'signature/external-signer.hh',
@@ -1000,10 +1032,10 @@ index 0000000000000000000000000000000000000000..b78de65ba43f9b3de32283af9274a457
 +
 +} // namespace nix::externalSigner
 diff --git a/src/libutil/meson.build b/src/libutil/meson.build
-index 112a39d8afe747cd37ff9cc51212b87d99d6da19..c7c4eacae2e6c37498e2fd9bdda12e3e3f30a5dd 100644
+index 26135b842c39578607f3786ffa3ed92eea0943eb..77e25d627a66a600f3f85e7c48ecb5eb9570be48 100644
 --- a/src/libutil/meson.build
 +++ b/src/libutil/meson.build
-@@ -181,6 +181,7 @@ sources = [ config_priv_h ] + files(
+@@ -213,6 +213,7 @@ sources = [ config_priv_h ] + files(
    'register-library-versions.cc',
    'serialise.cc',
    'signature/local-keys.cc',
@@ -1013,12 +1045,13 @@ index 112a39d8afe747cd37ff9cc51212b87d99d6da19..c7c4eacae2e6c37498e2fd9bdda12e3e
    'source-path.cc',
 diff --git a/src/libutil/signature/external-signer.cc b/src/libutil/signature/external-signer.cc
 new file mode 100644
-index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17fd71dd5b1
+index 0000000000000000000000000000000000000000..2593abe6d520aa65b632405fba0a8beed8d73ca1
 --- /dev/null
 +++ b/src/libutil/signature/external-signer.cc
-@@ -0,0 +1,907 @@
+@@ -0,0 +1,915 @@
 +#include "nix/util/signature/external-signer.hh"
 +
++#include "nix/util/base-n.hh"
 +#include "nix/util/error.hh"
 +#include "nix/util/file-descriptor.hh"
 +#include "nix/util/signature/local-keys.hh"
@@ -1034,7 +1067,8 @@ index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17f
 +#include <string_view>
 +#include <system_error>
 +
-+#include <sodium.h>
++#include <openssl/rand.h>
++
 +
 +#ifndef _WIN32
 +#  include <fcntl.h>
@@ -1487,7 +1521,7 @@ index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17f
 +    AutoCloseFD socket(toDescriptor(::socket(AF_UNIX, type, 0)));
 +    if (!socket)
 +        throw SysError("creating NXSG 1.0 socket");
-+    unix::closeOnExec(socket.get());
++    closeOnExec(socket.get());
 +    const auto flags = fcntl(socket.get(), F_GETFL, 0);
 +    if (flags < 0 || fcntl(socket.get(), F_SETFL, flags | O_NONBLOCK) < 0)
 +        throw SysError("making NXSG 1.0 socket non-blocking");
@@ -1810,7 +1844,8 @@ index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17f
 +    socketDevice = socketIdentity.device;
 +    socketInode = socketIdentity.inode;
 +#endif
-+    randombytes_buf(batchId.data(), batchId.size());
++    if (RAND_bytes(batchId.data(), static_cast<int>(batchId.size())) != 1)
++        throw Error("NXSG 1.0 could not generate a random batch identifier");
 +    if (!validId(batchId))
 +        batchId.front() = 1;
 +}
@@ -1823,7 +1858,8 @@ index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17f
 +#else
 +    requireBeforeDeadline(operationDeadline);
 +    std::array<uint8_t, 16> requestId{};
-+    randombytes_buf(requestId.data(), requestId.size());
++    if (RAND_bytes(requestId.data(), static_cast<int>(requestId.size())) != 1)
++        throw Error("NXSG 1.0 could not generate a random request identifier");
 +    if (!validId(requestId))
 +        requestId.front() = 1;
 +    const Header requestHeader{
@@ -1912,12 +1948,16 @@ index 0000000000000000000000000000000000000000..f99248f97a0cc5a1fdc12fa32d85b17f
 +        || response.endpointId != identity->endpointId)
 +        throw Error("NXSG 1.0 signer identity changed after DescribeKey");
 +    requireBeforeDeadline(operationDeadline);
-+    if (crypto_sign_verify_detached(
-+            response.signature.data(),
-+            reinterpret_cast<const unsigned char *>(fingerprint.data()),
-+            fingerprint.size(),
-+            identity->publicKey.data())
-+        != 0)
++    /* Verify with Nix's own Ed25519 implementation (libsodium or OpenSSL,
++       depending on the Nix revision). The key name is irrelevant to an
++       anonymous verification, so a fixed one avoids parsing the wire name. */
++    const PublicKey verifier(
++        "nxsg-signer:" + base64::encode(std::as_bytes(std::span<const uint8_t>{identity->publicKey})));
++    const Signature signature{
++        .keyName = "nxsg-signer",
++        .sig = std::string(reinterpret_cast<const char *>(response.signature.data()), response.signature.size()),
++    };
++    if (!verifier.verifyDetachedAnon(fingerprint, signature))
 +        throw Error("NXSG 1.0 signer returned an invalid Ed25519 signature");
 +    requireBeforeDeadline(operationDeadline);
 +    return response;
@@ -2271,7 +2311,7 @@ index 0000000000000000000000000000000000000000..377be3175dd5c14de9bbc0c92daea13c
 +    --trusted-public-keys "$(cat "$successPublicA") $(cat "$successPublicB") $(cat "$TEST_ROOT/local.pk") $(cat "$fileCachePublic")" \
 +    "$outPath"
 diff --git a/tests/functional/meson.build b/tests/functional/meson.build
-index af1c7b9eaca719f20e0d3ee36deb81da0954d5e1..1b94077dd05ee02ab9f3e306bd107d6b4aeaf2bc 100644
+index b0f44ee668c9484933f0421ac88cd1cf8d5f0623..63a892d21c4b01848e7a5ac9cc023c3feb9c63e5 100644
 --- a/tests/functional/meson.build
 +++ b/tests/functional/meson.build
 @@ -15,6 +15,7 @@ fs = import('fs')
@@ -2301,8 +2341,8 @@ index af1c7b9eaca719f20e0d3ee36deb81da0954d5e1..1b94077dd05ee02ab9f3e306bd107d6b
  subdir('nix-meson-build-support/default-system-cpu')
  
  test_confdata = {
-@@ -90,6 +103,7 @@ suites = [
-       'eval-store.sh',
+@@ -91,6 +104,7 @@ suites = [
+       'eval-write-to.sh',
        'eval.sh',
        'experimental-features.sh',
 +      'external-signing.sh',
@@ -2318,10 +2358,10 @@ index 0000000000000000000000000000000000000000..f72ead611680824ffac397315729a7cc
 +c4d31875e779e11d2a8b9dcd071e34fc832f545dca5784f0c72540dff8ee3823  path-info-v1.json
 diff --git a/tests/functional/nix-cache-signing/external-signer.py b/tests/functional/nix-cache-signing/external-signer.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a62a4d60fc84425c337c8bf9cca290537f4bf31f
+index 0000000000000000000000000000000000000000..3f6d24a88cd50a76fe4fa1479fe5cb334ac7bbbc
 --- /dev/null
 +++ b/tests/functional/nix-cache-signing/external-signer.py
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,279 @@
 +#!/usr/bin/env python3
 +
 +import argparse
@@ -2345,7 +2385,10 @@ index 0000000000000000000000000000000000000000..a62a4d60fc84425c337c8bf9cca29053
 +
 +
 +def load_sodium():
-+    name = ctypes.util.find_library("sodium")
++    # The test harness names the exact library; newer Nix no longer links
++    # libsodium itself, so it cannot be reached through libnixutil.
++    explicit = os.environ.get("_NIX_TEST_LIBSODIUM")
++    name = explicit or ctypes.util.find_library("sodium")
 +    if name is None:
 +        raise RuntimeError("could not find libsodium")
 +    try:

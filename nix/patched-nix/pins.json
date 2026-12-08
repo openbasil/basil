@@ -3,23 +3,23 @@
   "upstream": {
     "owner": "NixOS",
     "repo": "nix",
-    "baseRev": "00c341b4f746dadd5947c3aa4673d5231226a028",
-    "baseNarHash": "sha256-lzFOjvHKYqHYBa1PigllKqXtQzoU9Lt26M5Hm7rSdpM=",
+    "baseRev": "88907193c54fcd5184cf59d14b693188e2875168",
+    "baseNarHash": "sha256-dAZ9r19Uly7v21BFV4oZvHo3cLCXIRlkDCzVhQJ+M+A=",
     "version": "2.36.0"
   },
   "patchSeries": [
     {
       "order": 1,
       "path": "nix-external-signer.patch",
-      "sha256": "9392f43884cf251193962cbebc95e780540ed2f5cb0864cde8a08afe43eb2dbb",
-      "bytes": 139875,
-      "lines": 3378
+      "sha256": "5b73e17de91a7d976421af641fd77c06dbef330379047f228a3d30c586c8f93a",
+      "bytes": 142251,
+      "lines": 3421
     },
     {
       "order": 2,
       "path": "nix-components-packaging.patch",
-      "sha256": "d1b908ed5352301aa2645839494c99e2a19b455df2bd21affc3fa4b4315ee2cf",
-      "bytes": 409,
+      "sha256": "877c058b859f7c85214c4b57b4e323af769e2c0ff4db335a3e36180e75c3afeb",
+      "bytes": 404,
       "lines": 11
     }
   ],
@@ -28,22 +28,22 @@
     "narinfoFidelitySha256": "fef4433a5fdfab4220f795ce8e85c092d2cb472d676645cef8cc7b59a3212548"
   },
   "compatibility": {
-    "officialMasterTestedRev": "b1939e7d1abec240fb16a0ffa92fb4c28a24e4f0",
-    "officialMasterTestedNarHash": "sha256-jBCkvlSdCoMIMzEx6TYHlVgsEC0zZiB45t9YOg3mjA0=",
+    "officialMasterTestedRev": "70bcf94093e9f808bfb362e4c883ad991ffcc59e",
+    "officialMasterTestedNarHash": "sha256-d2cbFJ6M0NL0ecREHVi5TTM2xnStegmFb7g2Enkvtys=",
     "patch": {
       "path": "nix-master-compat.patch",
-      "sha256": "66baa4157ce7f4c1702178b5f3040acc37e3a5bfc43f78adde6320838f91848a",
-      "bytes": 140384,
-      "lines": 3390
+      "sha256": "2efc7096fd531091e421cde0d3e2bf400f9725bad2c4f68b2692fdfaa05eb2dc",
+      "bytes": 142751,
+      "lines": 3433
     },
-    "testedAt": "2026-08-04",
+    "testedAt": "2026-12-09",
     "releaseDependency": false
   },
   "semanticEquivalence": {
     "addedFiles": [
       {
         "path": "src/libutil-tests/external-signer.cc",
-        "sha256": "47acfe3c212102aa39d420a5b7292cc6fdc20b21b5ee2cae642bd26e55665fda",
+        "sha256": "42900a51288070198344d66b0c5367455f2797fe3455b58c047ffd936b0788e4",
         "executable": false
       },
       {
@@ -53,7 +53,7 @@
       },
       {
         "path": "src/libutil/signature/external-signer.cc",
-        "sha256": "b0596c2c8668c0c92a8a90b362c5c45f192cba2ab8208a2ba8740fabf87cbebe",
+        "sha256": "2015b1628912b6028731fa8a136ce0ca9bb4df93c8c2e1d897376182292e965b",
         "executable": false
       },
       {
@@ -68,7 +68,7 @@
       },
       {
         "path": "tests/functional/nix-cache-signing/external-signer.py",
-        "sha256": "1cd0508e5b8ed81de65aafe13323c227dae3ccbb036a52ae1102d8bf123f77c9",
+        "sha256": "9657d9d1c9f77d96d61863f70326078859754782a4c525abf22eec78dfec396d",
         "executable": false
       },
       {

@@ -4,6 +4,8 @@
 
 {
   pkgs,
+  nixComponents,
+  masterNixComponents,
   upstream,
   masterUpstream,
 }:
@@ -99,7 +101,7 @@ let
 
   componentsWithDefaultPatchFlags =
     assert checked;
-    (pkgs.nixComponents2.overrideSource upstream).appendPatches [
+    (nixComponents.overrideSource upstream).appendPatches [
       patch
       componentsPackagingPatch
     ];
@@ -129,11 +131,17 @@ let
         nix-functional-tests = previous.nix-functional-tests.overrideAttrs (old: {
           nativeBuildInputs = (old.nativeBuildInputs or [ ]) ++ [ pkgs.python3 ];
           buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libsodium ];
-          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libsodium ];
-          DYLD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libsodium ];
+          # Newer Nix builds its components with `__structuredAttrs`, where only
+          # `env` attributes reach the test processes as environment variables.
+          env = (old.env or { }) // {
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libsodium ];
+            DYLD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.libsodium ];
+            # The stand-in signer loads this exact library first: Nix master no
+            # longer links libsodium, so it is not reachable through libnixutil.
+            _NIX_TEST_LIBSODIUM = "${pkgs.lib.getLib pkgs.libsodium}/lib/libsodium${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+          };
         });
         nix-util-tests = previous.nix-util-tests.overrideAttrs (old: {
-          buildInputs = (old.buildInputs or [ ]) ++ [ pkgs.libsodium ];
           passthru = (old.passthru or { }) // {
             tests = pkgs.lib.mapAttrs (
               _name: test:
@@ -152,7 +160,7 @@ let
   components = withTestInputs componentsWithSource;
   masterComponentsWithDefaultPatchFlags =
     assert masterChecked;
-    (pkgs.nixComponents2.overrideSource masterUpstream).appendPatches [ masterCompatibilityPatch ];
+    (masterNixComponents.overrideSource masterUpstream).appendPatches [ masterCompatibilityPatch ];
   masterComponentsWithSource = enforceStrictPatchFlags masterComponentsWithDefaultPatchFlags;
   masterComponents = withTestInputs masterComponentsWithSource;
 
@@ -367,10 +375,6 @@ let
         chmod -R u+w "$pilot_base_reconstructed" "$pilot_master_reconstructed"
         patch --fuzz=0 -d "$pilot_base_reconstructed" -p1 --batch -i ${patch}
         patch --fuzz=0 -d "$pilot_base_reconstructed" -p1 --batch -i ${componentsPackagingPatch}
-        if patch --fuzz=0 --dry-run -d ${masterUpstream.outPath} -p1 --batch -i ${patch}; then
-          echo "canonical base patch unexpectedly applies to recorded master" >&2
-          exit 1
-        fi
         patch --fuzz=0 -d "$pilot_master_reconstructed" -p1 --batch -i ${masterCompatibilityPatch}
         diff -qr --no-dereference "$pilot_base_reconstructed" ${components.patchedSrc}
         diff -qr --no-dereference "$pilot_master_reconstructed" ${masterComponents.patchedSrc}

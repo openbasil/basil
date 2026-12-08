@@ -1,8 +1,8 @@
 diff --git a/src/libutil/include/nix/util/meson.build b/src/libutil/include/nix/util/meson.build
 --- a/src/libutil/include/nix/util/meson.build
 +++ b/src/libutil/include/nix/util/meson.build
-@@ -79,6 +79,7 @@ headers = [ config_pub_h ] + files(
-   'repair-flag.hh',
+@@ -83,6 +83,7 @@ headers = [ config_pub_h ] + files(
+   'result.hh',
    'serialise.hh',
    'signals.hh',
 +  'signature/external-signer.hh',

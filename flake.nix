@@ -5,18 +5,18 @@
 {
   description = "Basil, a host-local secrets broker: your app never touches the key";
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-26.11";
     # This source exists only for the opt-in patched Nix pilot. The revision and
     # source NAR hash are repeated in nix/patched-nix/pins.json and checked at
     # evaluation time.
     nix-pilot-upstream = {
-      url = "github:NixOS/nix/00c341b4f746dadd5947c3aa4673d5231226a028?narHash=sha256-lzFOjvHKYqHYBa1PigllKqXtQzoU9Lt26M5Hm7rSdpM=";
+      url = "github:NixOS/nix/88907193c54fcd5184cf59d14b693188e2875168?narHash=sha256-dAZ9r19Uly7v21BFV4oZvHo3cLCXIRlkDCzVhQJ+M+A=";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     # Compatibility evidence is independently rebased to this exact reachable
     # official-master revision. It is never selected by a package output.
     nix-pilot-master-compat = {
-      url = "github:NixOS/nix/b1939e7d1abec240fb16a0ffa92fb4c28a24e4f0?narHash=sha256-jBCkvlSdCoMIMzEx6TYHlVgsEC0zZiB45t9YOg3mjA0=";
+      url = "github:NixOS/nix/70bcf94093e9f808bfb362e4c883ad991ffcc59e?narHash=sha256-d2cbFJ6M0NL0ecREHVi5TTM2xnStegmFb7g2Enkvtys=";
       inputs.nixpkgs.follows = "nixpkgs";
     };
     flake-utils.url = "github:numtide/flake-utils";
@@ -39,12 +39,25 @@
         let
           pkgs = inputs.nixpkgs.legacyPackages.${system};
           lib = pkgs.lib;
-          nixPilotPkgs = import inputs.nixpkgs {
-            inherit system;
-            overlays = [ inputs.nix-pilot-upstream.overlays.internal ];
-          };
+          # Upstream Nix dropped its `overlays.internal` (NixOS/nix dcb700876), so
+          # build its component scope directly against this flake's nixpkgs.
+          # Each lane uses its own revision's packaging: `overrideSource` ignores
+          # the packaging expressions in the source tree, and master's need
+          # dependencies (such as boost 1.93) that the 2.36 packaging lacks.
+          nixPilotComponentsFor =
+            upstream:
+            (
+              (import "${upstream}/packaging/scopes.nix" {
+                inherit lib;
+                officialRelease = true;
+                src = upstream;
+              }).packageSetsFor
+                { inherit pkgs; }
+            ).nixComponents;
           nixPilot = import ./nix/patched-nix {
-            pkgs = nixPilotPkgs;
+            inherit pkgs;
+            nixComponents = nixPilotComponentsFor inputs.nix-pilot-upstream;
+            masterNixComponents = nixPilotComponentsFor inputs.nix-pilot-master-compat;
             upstream = inputs.nix-pilot-upstream;
             masterUpstream = inputs.nix-pilot-master-compat;
           };
@@ -146,6 +159,11 @@
                 # tests). The nix build sandbox has no `/etc/ssl/certs`, so
                 # point at nixpkgs' bundle explicitly for the check phase.
                 SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+                # nixpkgs-26.11's cargo setup hook exports AWS_LC_SYS_USE_SYSTEM=1
+                # (and similar "use system library" switches). Keep building the
+                # AWS-LC that aws-lc-sys vendors and pins, so the TLS provider is
+                # the reviewed crate version rather than nixpkgs' aws-lc.
+                dontCargoUseSystemLibs = true;
                 meta = with packageSet.lib; {
                   description = "Host-local secrets broker: your app never touches the key";
                   homepage = "https://github.com/openbasil/basil";

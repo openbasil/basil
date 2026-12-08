@@ -51,6 +51,24 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Changed
 
+- 2026-12-09 - the flake follows `nixpkgs-26.11` and its lock is refreshed
+  (nixpkgs, fenix, flake-utils). The 26.11 cargo hook asks crates to link
+  system libraries (`AWS_LC_SYS_USE_SYSTEM=1`); the Basil packages opt out
+  with `dontCargoUseSystemLibs`, so aws-lc-sys still builds its vendored
+  AWS-LC. The opt-in patched Nix pilot is rebased from a
+  July 2.36.0 pre-release commit onto the Nix 2.36.0 release tag (`88907193`,
+  the `nixVersions.latest` that nixos-26.11 ships), and its master
+  compatibility lane moves to master `70bcf940` (2.37.0 pre-release). Upstream
+  removed `overlays.internal`, so the flake builds each lane's Nix component
+  scope from that revision's own `packaging/scopes.nix` (master needs boost
+  1.93, which the 2.36 packaging lacks). The signer calls the now-portable
+  `nix::closeOnExec` and verifies returned signatures with Nix's own
+  `PublicKey::verifyDetachedAnon` instead of calling libsodium, because Nix
+  master moved Ed25519 to OpenSSL; its unit tests sign with Nix's `SecretKey`.
+  NXSG batch and request identifiers come from OpenSSL's `RAND_bytes`. New
+  tests reject a tampered signature and a signature over another fingerprint
+  under a valid key. The base patch applies to that master as well, so the
+  compatibility check no longer requires it to fail there.
 - 2026-12-08 - age 0.13.0 replaces 0.11.5. It shares Basil's ml-kem 0.3 line,
   removes the unmaintained proc-macro-error2 from the graph, and adds native
   post-quantum identities (`age::pq`, ML-KEM-768 with X25519). The `age-x25519`

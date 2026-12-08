@@ -32,15 +32,18 @@ resulting strict source. Both pilot outputs also depend on the
 provenance derivation, so a package build cannot bypass reconstruction and
 whole-tree comparison.
 
-The external-signer patch adds a public header and a sodium-backed unit test but
-omits both requirements from the split component package definitions. The
-separately pinned `nix-components-packaging.patch` installs the header. Because
-`overrideSource` deliberately ignores source-tree packaging expressions, the
-pilot component scope supplies the test-only sodium dependency and points the
-split unit-test runners at the patched corpus. It also supplies Python and
-sodium, including its runtime library path, to the functional-test sandbox for
-the patched `NXSG` helper. These packaging fixes leave the external-signer
-implementation bytes unchanged.
+The external-signer patch adds a public header that the split component
+package definitions do not install; the separately pinned
+`nix-components-packaging.patch` installs it. The signer verifies each returned
+signature with Nix's own `PublicKey::verifyDetachedAnon`, and its unit tests
+sign with Nix's `SecretKey`, so the patch follows whichever Ed25519 backend the
+Nix revision uses (libsodium in 2.36, OpenSSL on current master). Because
+`overrideSource` deliberately ignores source-tree packaging expressions, each
+lane builds its component scope from its own revision's `packaging/scopes.nix`,
+and the pilot points the split unit-test runners at the patched corpus. It also
+supplies Python and libsodium, including its runtime library path, to the
+functional-test sandbox for the stand-in `NXSG` signer. These packaging fixes
+leave the external-signer implementation bytes unchanged.
 
 ```console
 $ just check-nix-pilot-provenance
@@ -51,16 +54,15 @@ ordered names, byte counts, line counts, and SHA-256 digests are pinned; no
 external source branch or unresolvable revision is needed to reconstruct the
 pilot.
 
-The base patch intentionally does not claim compatibility with a different
-upstream tree. A separate `nix-master-compat.patch` is rebased to the exact
+The base patch makes no compatibility claim for any other upstream tree, even
+one it happens to apply to. A separate `nix-master-compat.patch` is rebased to the exact
 reachable official-master revision recorded in `pins.json`; it is
 compatibility-only and has no role in package selection or releases. Its check
 applies that patch with zero fuzz, rebuilds the full Nix package and tests, and
 compares its complete semantic delta with the canonical base series. New files
 must match pinned content hashes and executable modes. Every change to an
 existing operation or Meson registration must have the same exhaustive
-added/deleted-line delta after line-number headers are removed. The check also
-asserts that the canonical base patch does not apply to the recorded master.
+added/deleted-line delta after line-number headers are removed.
 
 ```console
 $ just check-nix-pilot-master-compat
