@@ -13,7 +13,7 @@ keywords = ["basil", "vault", "secrets", "cryptography", "cli"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.88"
+rust-version.workspace = true
 description = "Basil is a host-local secrets broker: your app never touches the key. Unified broker daemon, operator tool, and client CLI."
 
 [package.metadata.dist]

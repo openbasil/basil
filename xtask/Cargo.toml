@@ -10,6 +10,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 repository.workspace = true
+rust-version.workspace = true
 description = "Basil workspace automation tasks (man-page generation)."
 
 [[bin]]

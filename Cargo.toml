@@ -25,6 +25,7 @@ authors = ["info@openbasil.org"]
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/openbasil/basil"
+rust-version = "1.94.1"
 
 [workspace.dependencies]
 basil = { version = "0.8.0-alpha.2", path = "crates/basil-client" }
@@ -66,7 +67,7 @@ clap = { version = "4", features = ["derive", "env"] }
 clap_complete = "4"
 crypto_secretbox = { version = "0.1.1", default-features = false, features = ["alloc", "salsa20"] }
 data-encoding = { version = "2", default-features = false, features = ["alloc"] }
-db-keystore = "=0.6.0"
+db-keystore = "=0.6.1-pre.2"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 futures = "0.3"
 getrandom = { version = "0.4.4", default-features = false }

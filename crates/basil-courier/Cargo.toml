@@ -13,7 +13,7 @@ keywords = ["basil", "grpc", "courier", "unix", "security"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.88"
+rust-version.workspace = true
 description = "Hardened local transport for Basil invocation couriers."
 
 [dependencies]

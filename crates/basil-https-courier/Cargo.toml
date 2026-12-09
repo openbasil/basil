@@ -14,7 +14,7 @@ keywords = ["basil", "https", "courier", "security"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.88"
+rust-version.workspace = true
 description = "Bounded HTTPS courier for Basil sealed invocations."
 
 [package.metadata.dist]

@@ -10,7 +10,7 @@ edition.workspace = true
 license.workspace = true
 publish = false
 repository.workspace = true
-rust-version = "1.96"
+rust-version.workspace = true
 description = "Basil live and interop integration tests."
 
 [features]

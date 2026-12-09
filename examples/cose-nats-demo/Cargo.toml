@@ -13,7 +13,6 @@ homepage = "https://github.com/openbasil/basil"
 license = "Apache-2.0"
 publish = false
 repository = "https://github.com/openbasil/basil"
-rust-version = "1.88"
 
 [[bin]]
 name = "cose-nats-demo"

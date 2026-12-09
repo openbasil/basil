@@ -14,7 +14,7 @@ keywords = ["basil", "nats", "grpc", "bridge", "messaging"]
 license.workspace = true
 publish = true
 repository.workspace = true
-rust-version = "1.88"
+rust-version.workspace = true
 description = "NATS request/reply courier for Basil sealed invocation envelopes."
 
 [package.metadata.dist]
