@@ -31,7 +31,8 @@ use basil_proto::broker::v1::{
     SealedResponse,
 };
 use prost::Message;
-use rustls::pki_types::ServerName;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpSocket, TcpStream, UnixListener};
 use tokio::sync::{Barrier, Notify, Semaphore, mpsc};
@@ -1029,7 +1030,7 @@ async fn tls_request(
         let testdata = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../basil-core/testdata");
         let authority = fs::read(testdata.join("registry_tls_ca.pem")).unwrap();
         let mut roots = rustls::RootCertStore::empty();
-        for certificate in rustls_pemfile::certs(&mut std::io::Cursor::new(authority)) {
+        for certificate in CertificateDer::pem_slice_iter(&authority) {
             roots.add(certificate.unwrap()).unwrap();
         }
         let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());

@@ -5,8 +5,8 @@
 //! GCP Cloud KMS in-place transit [`Backend`].
 //!
 //! The private key never leaves Cloud KMS: Basil brokers `sign` / `encrypt` /
-//! `decrypt` over gRPC and reads public material through the yoshidan
-//! `google-cloud-kms` client. Authentication is Application Default Credentials
+//! `decrypt` over gRPC and reads public material through the `gcloud-kms`
+//! client (yoshidan's google-cloud-rust). Authentication is Application Default Credentials
 //! (`GOOGLE_APPLICATION_CREDENTIALS[_JSON]` or the metadata server) unless the
 //! sealed bundle supplies an explicit service-account JSON key.
 //!
@@ -23,9 +23,9 @@ use async_trait::async_trait;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
-use google_cloud_gax::grpc::{Code, Status};
-use google_cloud_kms::client::{Client, ClientConfig, google_cloud_auth};
-use google_cloud_kms::grpc::kms::v1::{
+use gcloud_gax::grpc::{Code, Status};
+use gcloud_kms::client::{Client, ClientConfig, google_cloud_auth};
+use gcloud_kms::grpc::kms::v1::{
     AsymmetricSignRequest, CreateCryptoKeyRequest, CryptoKey, CryptoKeyVersionTemplate,
     DecryptRequest, Digest as GcpDigest, EncryptRequest, GetCryptoKeyRequest, GetPublicKeyRequest,
     ProtectionLevel, crypto_key::CryptoKeyPurpose as GcpPurpose,
@@ -64,22 +64,30 @@ impl GcpKmsBackend {
     /// # Errors
     ///
     /// [`BackendError::Backend`] when credential parsing/resolution or channel
-    /// setup fails.
+    /// setup fails. The token client verifies Google's servers against the
+    /// system trust store, so a host without a loadable CA bundle (no system
+    /// certificates and no `SSL_CERT_FILE` / `SSL_CERT_DIR`) gets
+    /// `gcp-kms-trust-store-unavailable` instead of a running backend.
     pub async fn new(
         project: &str,
         location: &str,
         key_ring: &str,
         service_account_json: Option<&str>,
     ) -> Result<Self, BackendError> {
+        // The token client and the tonic channel both use the process-default
+        // rustls provider; tonic panics when none is installed.
+        crate::ensure_crypto_provider();
         let config = if let Some(json) = service_account_json {
             let credentials = google_cloud_auth::credentials::CredentialsFile::new_from_str(json)
                 .await
                 .map_err(|_| BackendError::Backend("gcp-kms-credentials-invalid".to_owned()))?;
+            ensure_token_http_client_builds()?;
             ClientConfig::default()
                 .with_credentials(credentials)
                 .await
                 .map_err(|_| BackendError::Backend("gcp-kms-auth-failed".to_owned()))?
         } else {
+            ensure_token_http_client_builds()?;
             ClientConfig::default()
                 .with_auth()
                 .await
@@ -93,6 +101,21 @@ impl GcpKmsBackend {
             key_ring: format!("projects/{project}/locations/{location}/keyRings/{key_ring}"),
         })
     }
+}
+
+/// Fail with a stable error when the token HTTP client cannot be built.
+///
+/// `gcloud-auth` and `gcloud-metadata` build their `reqwest` clients with
+/// `.build().unwrap()`. With `rustls-no-provider`, reqwest builds its verifier
+/// from the system trust store and fails when no CA certificate loads, which
+/// would panic inside those crates. Building the same default client first
+/// (one `reqwest` in the graph, so the same features) turns that into
+/// `gcp-kms-trust-store-unavailable`.
+fn ensure_token_http_client_builds() -> Result<(), BackendError> {
+    reqwest::Client::builder()
+        .build()
+        .map(drop)
+        .map_err(|_| BackendError::Backend("gcp-kms-trust-store-unavailable".to_owned()))
 }
 
 /// `{key_ring}/cryptoKeys/{key_id}`: the crypto-key resource.
@@ -340,7 +363,13 @@ impl Backend for GcpKmsBackend {
         let target = crypto_key_version_name(&self.key_ring, key_id)?;
         let resp = self
             .client
-            .get_public_key(GetPublicKeyRequest { name: target.name }, None)
+            .get_public_key(
+                GetPublicKeyRequest {
+                    name: target.name,
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .map_err(|s| status_err(key_id, "get-public-key", &s))?;
         let der = pem_to_der(&resp.pem)?;
@@ -352,7 +381,13 @@ impl Backend for GcpKmsBackend {
         let version = target.version;
         let resp = self
             .client
-            .get_public_key(GetPublicKeyRequest { name: target.name }, None)
+            .get_public_key(
+                GetPublicKeyRequest {
+                    name: target.name,
+                    ..Default::default()
+                },
+                None,
+            )
             .await
             .map_err(|s| status_err(key_id, "get-public-key", &s))?;
         let der = pem_to_der(&resp.pem)?;
@@ -572,8 +607,9 @@ impl Backend for GcpKmsBackend {
 
 #[cfg(test)]
 mod tests {
-    // The resource-name builders are the only offline-testable logic here; the
-    // KMS operations themselves need live GCP credentials.
+    // The resource-name builders and the credential-parse error mapping are the
+    // offline-testable logic here; the KMS operations themselves need live GCP
+    // credentials.
     use super::{
         BackendError, CryptoKeyVersionRef, crypto_key_name, crypto_key_version_name,
         gcp_crypto_key_id, is_valid_gcp_crypto_key_id, parse_crypto_key_version,
@@ -641,5 +677,73 @@ mod tests {
                 "unexpected error for {key_id}: {err}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn new_rejects_malformed_service_account_json_with_a_stable_error() {
+        let Err(err) = super::GcpKmsBackend::new("p", "global", "kr", Some("{not json")).await
+        else {
+            panic!("malformed service-account JSON must not build a backend");
+        };
+        assert!(
+            matches!(&err, BackendError::Backend(code) if code == "gcp-kms-credentials-invalid"),
+            "unexpected error: {err}"
+        );
+    }
+
+    /// With no loadable CA bundle, both credential paths return
+    /// `gcp-kms-trust-store-unavailable` instead of panicking inside
+    /// `gcloud-auth` / `gcloud-metadata`. The trust-store variables are set on
+    /// a child copy of this test binary, because setting the environment
+    /// in-process needs `unsafe`.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn new_without_a_loadable_ca_bundle_returns_a_stable_error() {
+        const CHILD_ENV: &str = "BASIL_GCP_KMS_EMPTY_TRUST_STORE_CHILD";
+        if std::env::var_os(CHILD_ENV).is_some() {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("test runtime");
+            for json in [Some(r#"{"type":"service_account"}"#), None] {
+                let result = runtime.block_on(super::GcpKmsBackend::new("p", "global", "kr", json));
+                let Err(err) = result else {
+                    panic!("an empty trust store must not build a backend");
+                };
+                assert!(
+                    matches!(&err, BackendError::Backend(code) if code == "gcp-kms-trust-store-unavailable"),
+                    "unexpected error for service-account JSON {json:?}: {err}"
+                );
+            }
+            return;
+        }
+
+        let directory = std::env::temp_dir().join(format!(
+            "basil-gcp-kms-empty-trust-store-{}",
+            std::process::id()
+        ));
+        let cert_dir = directory.join("certs");
+        std::fs::create_dir_all(&cert_dir).expect("create empty cert dir");
+        let cert_file = directory.join("empty-ca.pem");
+        std::fs::write(&cert_file, b"").expect("write empty CA bundle");
+        let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "core::backend::gcp_kms::tests::new_without_a_loadable_ca_bundle_returns_a_stable_error",
+                "--nocapture",
+            ])
+            .env(CHILD_ENV, "1")
+            .env("SSL_CERT_FILE", &cert_file)
+            .env("SSL_CERT_DIR", &cert_dir)
+            .output()
+            .expect("run isolated empty-trust-store test");
+        let _ = std::fs::remove_dir_all(&directory);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success(),
+            "child failed: {}\n{stdout}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(stdout.contains("1 passed"), "child ran no test: {stdout}");
     }
 }

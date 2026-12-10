@@ -19,6 +19,30 @@ SPDX-License-Identifier: Apache-2.0
   the three old messages must match the new one. `courier_observed_source` is
   now documented as required on courier listeners and forbidden on host
   listeners.
+- 2026-12-10 - the GCP KMS backend (feature `gcp-kms`) moves from
+  google-cloud-kms 0.6.0 to gcloud-kms 1.5.0, the same project under its
+  current crate names. This removes tonic 0.12, reqwest 0.12, jsonwebtoken 9
+  and the unmaintained rustls-pemfile (RUSTSEC-2025-0134) from the dependency
+  graph, and that exception is gone from `deny.toml`. The GCP connection now
+  uses the aws-lc-rs provider and offers `X25519MLKEM768` first, like the
+  other TLS clients; ring is no longer in any shipped dependency path. The
+  OAuth token requests to Google now verify the server against the system
+  trust store, as Basil's other HTTPS clients do, where they used a bundled
+  root list; the gRPC channel to Cloud KMS still uses the bundled webpki
+  roots. So `gcp-kms` now needs a system CA bundle (or `SSL_CERT_FILE` /
+  `SSL_CERT_DIR`): without one, startup fails with
+  `gcp-kms-trust-store-unavailable` rather than a panic. The HTTPS courier reads its certificate and key with the PEM parser
+  in rustls-pki-types. The new client has not yet been run against live
+  Cloud KMS.
+- 2026-12-10 - `cargo audit` applies the accepted advisory that `cargo deny`
+  already records: RUSTSEC-2026-0620 is listed in `.cargo/audit.toml`, with the
+  owner's approval, and the ids `deny.toml` no longer holds are removed from
+  it. curve25519-dalek 4.1.3 stays in the lockfile beside 5.1.0 because
+  async-nats 0.53 requires nkeys 0.4, and it is linked into
+  `basil-nats-bridge`. Its affected AVX-512 code is compiled only by a nightly
+  compiler; every Basil package and release is built with the pinned stable
+  toolchain. Do not run a nightly-built `basil-nats-bridge` on an x86-64
+  machine with AVX-512.
 - 2026-12-10 - a federated invocation whose provider token names an unknown
   key ID refetches the rule's discovery and JWKS documents at most once per
   60 s (`JwksCachePolicy::unknown_kid_refresh_interval`) while the rule's
@@ -37,8 +61,7 @@ SPDX-License-Identifier: Apache-2.0
   rustls `prefer-post-quantum`: every Basil TLS client and server offers the
   `X25519MLKEM768` hybrid key exchange first. This covers the HTTPS courier,
   the JWKS and OIDC listener, outbound reqwest clients, the NATS bridge and
-  the AWS KMS client. The GCP KMS backend's pinned google-cloud-kms 0.6.0
-  stack still selects ring. Building Basil now needs a C compiler.
+  the AWS KMS client. Building Basil now needs a C compiler.
 - 2026-12-08 - the AWS KMS backend no longer links the legacy hyper 0.14 and
   rustls 0.21 stack. It uses the SDK's hyper 1 and rustls 0.23 client, which removes
   RUSTSEC-2026-0258 (h2 0.3), RUSTSEC-2026-0346 and RUSTSEC-2026-0349 (rustls

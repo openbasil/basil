@@ -10,7 +10,6 @@
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
-use std::io::Cursor;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -27,6 +26,8 @@ use hyper::header::{
 };
 use hyper::{HeaderMap, Method, Request, Response, StatusCode, Uri, Version};
 use prost::Message;
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use serde::Deserialize;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
@@ -1415,12 +1416,11 @@ async fn load_tls(listener: &ListenerConfig) -> Result<Option<TlsAcceptor>, Conf
     };
     let certificates = read_bounded(certificate_file, MAX_CERTIFICATE_BYTES).await?;
     let private_key = read_private_key(private_key_file).await?;
-    let certificates = rustls_pemfile::certs(&mut Cursor::new(certificates))
+    let certificates = CertificateDer::pem_slice_iter(&certificates)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|_| ConfigError::InvalidTls)?;
-    let private_key = rustls_pemfile::private_key(&mut Cursor::new(&*private_key))
-        .map_err(|_| ConfigError::InvalidTls)?
-        .ok_or(ConfigError::InvalidTls)?;
+    let private_key =
+        PrivateKeyDer::from_pem_slice(&private_key).map_err(|_| ConfigError::InvalidTls)?;
     if certificates.is_empty() {
         return Err(ConfigError::InvalidTls);
     }
@@ -2188,6 +2188,33 @@ mod tests {
             proxy_address: "127.0.0.1".parse().unwrap(),
         };
         assert!(load_tls(&proxy).await.unwrap().is_none());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn direct_tls_rejects_pem_files_without_the_expected_item() {
+        let (root, certificate_file, private_key_file) = tls_key_fixture();
+        // A certificate file that holds only a private key has no CERTIFICATE.
+        let no_certificate = ListenerConfig::DirectTls {
+            certificate_file: private_key_file.clone(),
+            private_key_file: private_key_file.clone(),
+        };
+        assert!(matches!(
+            load_tls(&no_certificate).await,
+            Err(ConfigError::InvalidTls)
+        ));
+        // A key file that holds only a certificate has no private key.
+        fs::copy(&certificate_file, &private_key_file).unwrap();
+        fs::set_permissions(&private_key_file, fs::Permissions::from_mode(0o600)).unwrap();
+        let no_private_key = ListenerConfig::DirectTls {
+            certificate_file,
+            private_key_file,
+        };
+        assert!(matches!(
+            load_tls(&no_private_key).await,
+            Err(ConfigError::InvalidTls)
+        ));
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -44,7 +44,6 @@ mimalloc = { workspace = true }
 prost = { workspace = true }
 rustix = { workspace = true }
 rustls = { workspace = true }
-rustls-pemfile = { workspace = true }
 serde = { workspace = true, features = ["std"] }
 subtle = { workspace = true }
 thiserror = { workspace = true }

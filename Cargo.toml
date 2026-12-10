@@ -70,14 +70,16 @@ data-encoding = { version = "2", default-features = false, features = ["alloc"] 
 db-keystore = "=0.6.1-pre.2"
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
 futures = "0.3"
+# gRPC status/code types for the gcp-kms backend (the gax line gcloud-kms 1.5 uses).
+gcloud-gax = "1.4.1"
+# GCP Cloud KMS transit backend (feature `gcp-kms`): yoshidan's google-cloud-rust
+# client under its current crate name, gRPC/HTTP-2 over tonic 0.14.
+# `default-features = false` drops the default `rustls-tls` + `jwt-aws-lc-rs`
+# pair: `rustls-no-provider` makes the token client use the provider Basil
+# installs (`ensure_crypto_provider`), and `jwt-rust-crypto` matches the
+# workspace's jsonwebtoken backend.
+gcloud-kms = { version = "=1.5.0", default-features = false, features = ["auth", "jwt-rust-crypto", "rustls-no-provider"] }
 getrandom = { version = "0.4.4", default-features = false }
-# gRPC status/code types for the gcp-kms backend (matches google-cloud-kms 0.6).
-google-cloud-gax = "0.19.2"
-# GCP Cloud KMS transit backend (feature `gcp-kms`). yoshidan crate: gRPC/HTTP-2
-# (tonic + prost) for low-latency in-place KMS ops. `default-features = false` +
-# `rustls-tls` avoids the default `default-tls` path (reqwest native-tls →
-# openssl-sys, a forbidden C dependency).
-google-cloud-kms = { version = "=0.6.0", default-features = false, features = ["auth", "rustls-tls"] }
 hex = "0.4"
 hkdf = { version = "0.13.0", default-features = false }
 hmac = { version = "0.13.0", default-features = false }
@@ -124,7 +126,6 @@ rustix = { version = "1", features = ["fs", "process"] }
 # exchange, which `prefer-post-quantum` offers first. Building it needs a C
 # compiler. Cargo.lock holds aws-lc-rs at 1.19.0.
 rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
-rustls-pemfile = "2.2.0"
 salsa20 = { version = "0.11.0", features = ["zeroize"] }
 serde = { version = "1", default-features = false, features = ["alloc", "derive"] }
 serde_bytes = "0.11"

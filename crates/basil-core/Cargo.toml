@@ -27,7 +27,7 @@ db-keystore = ["keystore-backend", "basil-keystore-backend/db-keystore"]
 onepassword = ["keystore-backend", "basil-keystore-backend/onepassword"]
 # In-place cloud KMS transit backends. AWS and GCP have large SDKs;
 aws-kms = ["dep:aws-config", "dep:aws-sdk-kms"]
-gcp-kms = ["dep:google-cloud-kms", "dep:google-cloud-gax"]
+gcp-kms = ["dep:gcloud-kms", "dep:gcloud-gax"]
 unlock-age-yubikey = []
 unlock-bip39 = ["dep:bip39"]
 unlock-tpm = ["dep:tpm2-protocol"]
@@ -62,9 +62,9 @@ chacha20poly1305 = { workspace = true }
 clap = { workspace = true }
 ed25519-dalek = { workspace = true }
 futures = { workspace = true }
+gcloud-gax = { workspace = true, optional = true }
+gcloud-kms = { workspace = true, optional = true }
 getrandom = { workspace = true }
-google-cloud-gax = { workspace = true, optional = true }
-google-cloud-kms = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 hkdf = { workspace = true }
 # Keyed CI token/jti correlation digests (already in-graph via jsonwebtoken).
