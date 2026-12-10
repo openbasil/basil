@@ -912,12 +912,11 @@ async fn run_provider_matrix(
         &alloc_addr(),
         &spec,
     );
-    let provider_ca = harness
-        .config_path()
-        .parent()
-        .expect("agent config has a parent")
-        .join("qualification-ca.pem");
-    fs::copy(trust_root, &provider_ca).expect("copy provider CA into trusted agent corpus");
+    // Like a deployed trust root, the provider CA lives in a root-owned 0700
+    // runtime directory: the child's private /run/user/0, not the temp tree.
+    let provider_ca =
+        PathBuf::from("/run/user/0").join(format!("qualification-ca-{}.pem", provider.label()));
+    fs::copy(trust_root, &provider_ca).expect("copy provider CA into trusted runtime directory");
     fs::set_permissions(&provider_ca, fs::Permissions::from_mode(0o400))
         .expect("protect provider CA");
     install_provider_subject(&harness.policy_path());
