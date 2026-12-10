@@ -63,7 +63,16 @@ includes = [
   "*.html",
   "*.htm",
 ]
-options = ["fmt", "--config", "@GATE_DPRINT_CONFIG@", "--config-discovery=ignore-descendants"]
+# --no-gitignore: gate picks the files and leaves ignored ones out itself. Without
+# it dprint reads the .gitignore of the directory above a jj workspace
+# (.work/<name>), finds `.work/` there and formats nothing ("No files found").
+options = [
+  "fmt",
+  "--config",
+  "@GATE_DPRINT_CONFIG@",
+  "--config-discovery=ignore-descendants",
+  "--no-gitignore",
+]
 
 [formatter.just]
 command = "just"

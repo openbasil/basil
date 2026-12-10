@@ -51,6 +51,12 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Changed
 
+- 2026-12-10 - db-keystore 0.6.1-pre.2 with the exact Turso 0.8.4 family (WAL/SHM
+  sidecar set re-verified unchanged: `-wal`, `-tshm`; `PINNED_TURSO_VERSION`
+  moved to 0.8.4).
+- 2026-12-10 - `gate check` passes in a jj workspace: `.gate/portability.toml`
+  lists the machine-local paths the repository accepts, each with its reason,
+  and dprint no longer reads the `.gitignore` above the workspace.
 - 2026-12-09 - the flake follows `nixpkgs-26.11` and its lock is refreshed
   (nixpkgs, fenix, flake-utils). The 26.11 cargo hook asks crates to link
   system libraries (`AWS_LC_SYS_USE_SYSTEM=1`); the Basil packages opt out
