@@ -608,14 +608,7 @@ async fn go_client_round_trips_sealed_cose_through_nats_bridge() {
     };
     let bridge = tokio::spawn(async move { basil_nats_bridge::run(config).await });
 
-    let go_dir = std::env::var_os("BASIL_GO_CLIENT_DIR").map_or_else(
-        || {
-            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                .join("../..")
-                .join("clients/go")
-        },
-        PathBuf::from,
-    );
+    let go_dir = resolve_go_client_dir();
     let go_output = tokio::task::spawn_blocking(move || {
         Command::new("go")
             .args(["run", "./examples/nats-cose-courier"])
@@ -651,6 +644,43 @@ async fn go_client_round_trips_sealed_cose_through_nats_bridge() {
     server.abort();
     let _ = std::fs::remove_file(&socket);
     let _ = std::fs::remove_dir(&socket_dir);
+}
+
+/// Locate a populated `clients/go` checkout, in the order of
+/// `scripts/resolve-go-client-dir.sh`: `BASIL_GO_CLIENT_DIR`, then this
+/// workspace's `clients/go` when it holds a `go.mod`, then the main checkout
+/// named by the workspace's `.beads/redirect` (fresh `jj` workspaces leave the
+/// submodule empty). Panics with a message naming `BASIL_GO_CLIENT_DIR` when
+/// none of them is populated, so the test never skips silently.
+fn resolve_go_client_dir() -> PathBuf {
+    let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let candidate = std::env::var_os("BASIL_GO_CLIENT_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            let local = workspace.join("clients/go");
+            local.join("go.mod").is_file().then_some(local)
+        })
+        .or_else(|| {
+            let redirect = std::fs::read_to_string(workspace.join(".beads/redirect")).ok()?;
+            let beads = PathBuf::from(redirect.lines().next()?.trim());
+            (beads.is_absolute() && beads.file_name()? == ".beads")
+                .then(|| beads.parent().map(|root| root.join("clients/go")))
+                .flatten()
+        });
+    let Some(candidate) = candidate else {
+        panic!(
+            "unable to locate populated clients/go checkout: no local module or workspace \
+             redirect; set BASIL_GO_CLIENT_DIR to an absolute populated checkout"
+        );
+    };
+    assert!(
+        candidate.join("go.mod").is_file(),
+        "unable to locate populated clients/go checkout: {}/go.mod is missing; set \
+         BASIL_GO_CLIENT_DIR to an absolute populated checkout",
+        candidate.display()
+    );
+    candidate
 }
 
 fn bind_test_socket(port: u16, label: &str) -> (PathBuf, PathBuf, tokio::net::UnixListener, u32) {

@@ -147,6 +147,13 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Changed
 
+- 2026-12-10 - the `nats_bridge_cose_e2e` Go courier test now finds the
+  `clients/go` checkout in the same order as
+  `scripts/resolve-go-client-dir.sh`: `BASIL_GO_CLIENT_DIR`, the workspace's
+  own populated `clients/go`, then the main checkout named by
+  `.beads/redirect`. It passes from a fresh `jj` workspace, whose submodule
+  is empty, and fails with a message naming `BASIL_GO_CLIENT_DIR` when no
+  populated checkout is found.
 - 2026-12-10 - new catalog generate format `age-pq`: a hybrid post-quantum
   age identity (ML-KEM-768 with X25519, `age::pq`), stored as
   `AGE-SECRET-KEY-PQ-1...` with recipient `age1pq1...`. It is recommended for

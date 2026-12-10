@@ -90,6 +90,8 @@ Fresh `jj` workspaces leave the `clients/go` Git submodule empty. The interop
 recipes reuse the populated main checkout through the workspace's
 `.beads/redirect`, while Rust binaries and fixtures still come from the active
 workspace. The Go checkout is mounted read-only for the live Go harness. Do not
-copy or force-track the ignored submodule. Set
+copy or force-track the ignored submodule. The Go courier test in
+`nats_bridge_cose_e2e` resolves the checkout the same way
+(`scripts/resolve-go-client-dir.sh`). Set
 `BASIL_GO_CLIENT_DIR` to an absolute populated checkout only when using a
 different workspace layout.
