@@ -800,6 +800,12 @@ fn live_ci_artifact_sign_qualification() {
         .env(TRUST_ROOT, &trust_root)
         .env("NO_PROXY", "localhost,127.0.0.1")
         .env("SSL_CERT_FILE", &trust_root)
+        // The child's /tmp is the private 0700 test directory. An inherited
+        // TMPDIR (such as /var/tmp/...) would put the agent corpus, and the
+        // provider CA, under directories owned by an unmapped uid, and the
+        // agent rightly rejects that CA bundle on reload.
+        .env("TMPDIR", "/tmp")
+        .env("TMP", "/tmp")
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
