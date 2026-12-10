@@ -45,6 +45,14 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Breaking changes
 
+- 2026-12-10 - the NixOS module writes policy subjects in the schema-3
+  `domain` / `match` form the agent loads; before, it wrote the removed
+  `allOf` principal arrays and the agent refused the generated policy.
+  `services.basil.policy.subjects.<name>` now takes `domain`, `breakGlass` and
+  a `match` evidence expression in place of `allOf` / `anyOf`, and
+  `services.basil.policy.unauthenticatedSubject` is removed. `unixSubjects`
+  entries render as a `host-process` subject on `process.uid` (user) or
+  `process.gid.supplementary` (group).
 - 2026-12-08 - the minimum supported Rust version of `basil`, `basil-proto`
   and `basil-nats` rises from 1.85 to 1.88. The fixed ctutils and ml-kem
   releases need Rust 1.87.
@@ -57,6 +65,14 @@ SPDX-License-Identifier: Apache-2.0
 - 2026-12-10 - `gate check` passes in a jj workspace: `.gate/portability.toml`
   lists the machine-local paths the repository accepts, each with its reason,
   and dprint no longer reads the `.gitignore` above the workspace.
+- 2026-12-10 - the NixOS module gains `settings.invocation.requireChallenge`,
+  `settings.invocation.runQuotaBucketsPerRule` and
+  `settings.invocation.challenge.{trackedPartitions,globalRate,perJktRate,perSourceRate}`,
+  written to `[invocation]` and `[invocation.challenge]` of the generated agent
+  config. Their defaults equal the agent's. `challenge.capacity` and the new
+  table sizes are now checked against 1 to 1000000 when the configuration is
+  evaluated, rather than when the agent starts; the bucket fields are checked
+  against the agent's 32-bit range.
 - 2026-12-09 - the flake follows `nixpkgs-26.11` and its lock is refreshed
   (nixpkgs, fenix, flake-utils). The 26.11 cargo hook asks crates to link
   system libraries (`AWS_LC_SYS_USE_SYSTEM=1`); the Basil packages opt out

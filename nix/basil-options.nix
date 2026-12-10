@@ -7,6 +7,49 @@
 let
   inherit (lib) mkOption types;
 
+  # Bound shared by the in-memory invocation tables. Mirrors
+  # MAX_INVOCATION_TABLE_CAPACITY in crates/basil-core/src/agent_cli.rs.
+  invocationTableSizeType = types.ints.between 1 1000000;
+
+  # One [invocation.challenge] issuance token bucket (RateConfigFile in
+  # crates/basil-core/src/agent_cli.rs; both fields are u32 there and both
+  # are required in the TOML table, so the module always writes both).
+  mkChallengeRateOption =
+    {
+      burst,
+      refillPerSec,
+      description,
+    }:
+    mkOption {
+      type = types.submodule {
+        options = {
+          burst = mkOption {
+            type = types.ints.between 1 4294967295;
+            default = burst;
+            description = ''
+              Maximum tokens the bucket holds, and its initial fill, written as
+              burst in the bucket's TOML table. Each challenge issuance takes
+              one token. Must be greater than zero.
+            '';
+          };
+          refillPerSec = mkOption {
+            type = types.ints.u32;
+            default = refillPerSec;
+            description = ''
+              Tokens restored per elapsed second, up to burst, written as
+              refill-per-sec in the bucket's TOML table. Zero makes the bucket
+              burst-only: it never refills, so after burst issuances it
+              declines until the agent restarts, and a spent per-key or
+              per-source bucket is never reclaimed, so it holds a
+              tracked-partition slot for good.
+            '';
+          };
+        };
+      };
+      default = { };
+      inherit description;
+    };
+
   backendKindType = types.enum [
     "vault"
     "keystore"
@@ -466,10 +509,23 @@ let
     };
   };
 
-  principalSpecType = types.attrs;
-
   subjectType = types.submodule {
     options = {
+      domain = mkOption {
+        type = types.enum [
+          "host-process"
+          "systemd-unit"
+        ];
+        example = "host-process";
+        description = ''
+          Authorization domain the subject belongs to. Domains are disjoint: a
+          caller resolves only to subjects of its own domain, and each evidence
+          predicate in `match` must be valid in this domain. `host-process`
+          is a local process identified by its credentials; `systemd-unit` is
+          a workload established as a systemd service unit.
+        '';
+      };
+
       breakGlass = mkOption {
         type = types.bool;
         default = false;
@@ -479,23 +535,25 @@ let
         '';
       };
 
-      allOf = mkOption {
-        type = types.listOf principalSpecType;
-        default = [ ];
-        description = ''
-          Principal specs that must all match. Specs may be runtime-shaped
-          `{ kind = "unix"; uid = 9001; }` values or source-shaped
-          `{ unix.uid = 9001; }` / `{ signature = { algorithm = "ed25519"; public = "..."; }; }`
-          values. Use `{ kind = "unauthenticated"; }` to match the explicit
-          unauthenticated actor (see policy.unauthenticatedSubject).
+      match = mkOption {
+        type = types.attrs;
+        example = lib.literalExpression ''
+          {
+            all = [
+              { "process.uid" = 9001; }
+              { "process.gid.supplementary" = 10; }
+            ];
+          }
         '';
-      };
-
-      anyOf = mkOption {
-        type = types.listOf principalSpecType;
-        default = [ ];
         description = ''
-          Principal specs where any one may match. Leave empty when using allOf.
+          Evidence expression the caller must satisfy, written to policy.json
+          as is. Each node has exactly one key: `all` or `any` with a
+          non-empty list of nodes, or one predicate such as `process.uid`,
+          `process.gid`, `process.gid.supplementary`,
+          `process.executable.digest`, `systemd.unit`, `systemd.template` or
+          `invocation.signature-key`. The agent validates the expression when
+          it loads the policy and refuses a policy with an unknown predicate
+          or one that is not valid in `domain`.
         '';
       };
     };
@@ -607,25 +665,13 @@ let
         default = { };
         example = lib.literalExpression ''
           {
-            "svc.web".allOf = [
-              { unix.uid = 9001; }
-            ];
+            "svc.web" = {
+              domain = "host-process";
+              match.all = [ { "process.uid" = 9001; } ];
+            };
           }
         '';
         description = "Subject registry exported to policy.json.";
-      };
-
-      unauthenticatedSubject = mkOption {
-        type = types.nullOr types.str;
-        default = null;
-        example = "guest";
-        description = ''
-          Name of the subject resolved for explicitly unauthenticated requests.
-          Must name a subject (in `subjects` or generated from `unixSubjects`)
-          whose principals include the `unauthenticated` kind. When null, an
-          unauthenticated request resolves to no subject and is default-denied
-          rather than falling through to public reads.
-        '';
       };
 
       unixSubjects = mkOption {
@@ -638,9 +684,12 @@ let
           }
         '';
         description = ''
-          Convenience source form for generated Unix subjects. The exporter
-          resolves user/group names to numeric uid/gid principals and writes
-          audit name mappings into policy.config.names.
+          Convenience source form for generated Unix subjects. The module
+          resolves each user or group name to its numeric id and writes a
+          `host-process` subject matching `process.uid` (user) or
+          `process.gid.supplementary` (group, checked against
+          policy.config.memberships), plus audit name mappings into
+          policy.config.names.
         '';
       };
 
@@ -1105,26 +1154,90 @@ in
                   default = 30;
                   description = "Allowed sealed invocation clock skew in seconds.";
                 };
+                requireChallenge = mkOption {
+                  type = types.bool;
+                  default = false;
+                  description = ''
+                    Require a single-use freshness challenge on every sealed
+                    invocation, including subject-key requests, written as
+                    [invocation] require-challenge. Proof-key (federated)
+                    requests always require one. Without it a captured
+                    subject-key envelope can be replayed until its claims
+                    expire. A courier listener forces this for its own surface
+                    whatever the value here. The NATS bridge's
+                    invocation-only (legacy) mode refuses a host listener that
+                    requires challenges, so do not enable it for that mode.
+                  '';
+                };
+                runQuotaBucketsPerRule = mkOption {
+                  type = invocationTableSizeType;
+                  default = 4096;
+                  description = ''
+                    Maximum distinct per-run quota buckets tracked per
+                    federation rule, written as [invocation]
+                    run-quota-buckets-per-rule. The bound is per rule, so one
+                    tenant's runs cannot use up another's allowance. 1 to
+                    1000000.
+                  '';
+                };
                 challenge = mkOption {
                   type = types.submodule {
                     options = {
                       capacity = mkOption {
-                        type = types.ints.positive;
+                        type = invocationTableSizeType;
                         default = 16384;
                         description = ''
                           Global maximum of outstanding freshness challenges,
                           written as [invocation.challenge] capacity in the
                           generated agent TOML config. Bounds the in-memory
                           challenge table; issuance beyond it is declined.
+                          1 to 1000000.
+                        '';
+                      };
+                      trackedPartitions = mkOption {
+                        type = invocationTableSizeType;
+                        default = 16384;
+                        description = ''
+                          Maximum tracked issuance rate-limit partitions per
+                          partition kind (per proof key and per
+                          courier-observed source), written as
+                          [invocation.challenge] tracked-partitions. When a new
+                          partition cannot be tracked, issuance is declined
+                          rather than served unmetered. 1 to 1000000.
+                        '';
+                      };
+                      globalRate = mkChallengeRateOption {
+                        burst = 512;
+                        refillPerSec = 128;
+                        description = ''
+                          Global challenge-issuance token bucket, written as
+                          [invocation.challenge.global-rate].
+                        '';
+                      };
+                      perJktRate = mkChallengeRateOption {
+                        burst = 8;
+                        refillPerSec = 4;
+                        description = ''
+                          Per proof-key-thumbprint challenge-issuance token
+                          bucket, written as [invocation.challenge.per-jkt-rate].
+                        '';
+                      };
+                      perSourceRate = mkChallengeRateOption {
+                        burst = 64;
+                        refillPerSec = 16;
+                        description = ''
+                          Per courier-observed-source challenge-issuance token
+                          bucket, written as
+                          [invocation.challenge.per-source-rate].
                         '';
                       };
                     };
                   };
                   default = { };
                   description = ''
-                    Freshness-challenge table shape ([invocation.challenge] in
-                    the generated agent TOML config). Replaces the removed
-                    replay-cache-capacity knob.
+                    Freshness-challenge table shape and issuance rate limits
+                    ([invocation.challenge] in the generated agent TOML
+                    config). Replaces the removed replay-cache-capacity knob.
                   '';
                 };
               };

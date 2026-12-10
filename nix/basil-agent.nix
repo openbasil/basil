@@ -22,6 +22,13 @@ let
     else
       value;
 
+  # One [invocation.challenge] token bucket table. RateConfigFile has no
+  # serde(default), so both keys are always written.
+  challengeRate = rate: {
+    inherit (rate) burst;
+    "refill-per-sec" = rate.refillPerSec;
+  };
+
   # Project each backend to the agent's flat JSON shape: the `implementation`
   # preset (what the backend PROVIDES) is spread into top-level kind/engines/
   # capabilities/mintKeyTypes, alongside addr and the explicit `requires` list.
@@ -38,74 +45,32 @@ let
     schema = "catalog";
     backends = lib.mapAttrs (_: projectBackend) cfg.catalog.backends;
   };
-  normalizePrincipal =
-    spec:
-    if spec ? kind then
-      spec
-    else if spec ? unix then
-      { kind = "unix"; } // spec.unix
-    else if spec ? signature then
-      {
-        kind = "signature-key";
-      }
-      // spec.signature
-    else
-      spec;
-  normalizeSubject =
+  # Render a declared subject in the agent's domain-scoped evidence-expression
+  # shape ({ domain, breakGlass?, match }); breakGlass is written only when set.
+  renderSubject =
     subject:
-    let
-      normalized =
-        if subject.allOf != [ ] then { allOf = map normalizePrincipal subject.allOf; } else { };
-      normalizedAny =
-        if subject.anyOf != [ ] then
-          normalized // { anyOf = map normalizePrincipal subject.anyOf; }
-        else
-          normalized;
-    in
-    normalizedAny // lib.optionalAttrs (subject.breakGlass or false) { breakGlass = true; };
+    {
+      inherit (subject) domain;
+      "match" = subject."match";
+    }
+    // lib.optionalAttrs subject.breakGlass { breakGlass = true; };
 
-  userSubject =
-    subjectName: spec:
-    let
-      user = config.users.users.${spec.user};
-      uid = user.uid;
-    in
+  # A generated Unix subject: one host-process predicate on the resolved
+  # numeric id. A group subject matches the declared group set
+  # (policy.config.memberships), as `process.gid.supplementary` does.
+  unixSubject =
+    predicate: spec:
     {
-      name = subjectName;
-      value = {
-        allOf = [
-          {
-            kind = "unix";
-            inherit uid;
-          }
-        ];
-      }
-      // lib.optionalAttrs spec.breakGlass { breakGlass = true; };
-    };
-  groupSubject =
-    subjectName: spec:
-    let
-      group = config.users.groups.${spec.group};
-      gid = group.gid;
-    in
-    {
-      name = subjectName;
-      value = {
-        allOf = [
-          {
-            kind = "unix";
-            inherit gid;
-          }
-        ];
-      }
-      // lib.optionalAttrs spec.breakGlass { breakGlass = true; };
-    };
+      domain = "host-process";
+      "match".all = [ predicate ];
+    }
+    // lib.optionalAttrs spec.breakGlass { breakGlass = true; };
   generatedSubjects = lib.mapAttrs (
-    subjectName: spec:
+    _subjectName: spec:
     if spec.user != null then
-      (userSubject subjectName spec).value
+      unixSubject { "process.uid" = config.users.users.${spec.user}.uid; } spec
     else
-      (groupSubject subjectName spec).value
+      unixSubject { "process.gid.supplementary" = config.users.groups.${spec.group}.gid; } spec
   ) cfg.policy.unixSubjects;
   generatedUserNames = lib.mapAttrs' (
     _subjectName: spec:
@@ -124,7 +89,7 @@ let
   projectedPolicy = cfg.policy // {
     schema = "policy";
     unixSubjects = null;
-    subjects = (lib.mapAttrs (_: normalizeSubject) cfg.policy.subjects) // generatedSubjects;
+    subjects = (lib.mapAttrs (_: renderSubject) cfg.policy.subjects) // generatedSubjects;
     config = cfg.policy.config // {
       names = {
         users = generatedUserNames // cfg.policy.config.names.users;
@@ -194,10 +159,16 @@ let
         "request-encryption-key-id" = settings.invocation.requestEncryptionKeyId;
         "max-ttl-secs" = settings.invocation.maxTtlSecs;
         "clock-skew-secs" = settings.invocation.clockSkewSecs;
-        # Freshness-challenge table shape ([invocation.challenge]); the
-        # remaining challenge knobs keep the binary's defaults.
+        "run-quota-buckets-per-rule" = settings.invocation.runQuotaBucketsPerRule;
+        "require-challenge" = settings.invocation.requireChallenge;
+        # Freshness-challenge table shape and issuance rate limits
+        # ([invocation.challenge]).
         challenge = {
           capacity = settings.invocation.challenge.capacity;
+          "tracked-partitions" = settings.invocation.challenge.trackedPartitions;
+          "global-rate" = challengeRate settings.invocation.challenge.globalRate;
+          "per-jkt-rate" = challengeRate settings.invocation.challenge.perJktRate;
+          "per-source-rate" = challengeRate settings.invocation.challenge.perSourceRate;
         };
       };
       # Opt-in JWKS HTTP surface ([jwks]). enable defaults to false: no HTTP port
