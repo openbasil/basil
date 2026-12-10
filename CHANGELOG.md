@@ -21,6 +21,10 @@ SPDX-License-Identifier: Apache-2.0
   fingerprint the key's allowed records carry) or
   `provider-jwt:<subject>:<digest>`. Before, the list was empty, so a probing
   sweep through a courier was attributed only to the courier.
+- 2026-12-10 - RUSTSEC-2026-0543 (chrono unmaintained) is now an accepted
+  exception in `deny.toml` and `.cargo/audit.toml`. Basil does not use chrono;
+  it comes only through turso 0.8.4 (`turso_core`, `turso_ext`) via
+  db-keystore. The entry is removed when turso drops chrono (basil-rp0o).
 - 2026-12-10 - a rejected catalog response key on a sealed invocation (unknown,
   not class `sealing`, or not `broker_key_use=response-encryption`) now returns
   one fixed `INVALID_REQUEST` status, `response encryption key rejected`, with

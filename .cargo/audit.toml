@@ -13,4 +13,7 @@ ignore = [
   # async-nats 0.53 needs nkeys 0.4. Tracked basil-985o; full reason in
   # deny.toml.
   "RUSTSEC-2026-0620",
+  # chrono unmaintained; reached only via turso_core/turso_ext (turso 0.8.4,
+  # through db-keystore). Waiting on upstream turso. Full reason: deny.toml.
+  "RUSTSEC-2026-0543",
 ]

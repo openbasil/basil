@@ -41,6 +41,12 @@ ignore = [
   # async-nats still requires; crypto_box has no stable release on
   # curve25519-dalek 5 yet.
   { id = "RUSTSEC-2026-0620", reason = "4.x AVX-512 backend needs nightly, Basil builds on stable; nkeys 0.4.5 via async-nats has no fixed line yet; tracked basil-985o" },
+  # chrono 0.4.45 is unmaintained. Basil does not use it; it arrives only via
+  # turso_core and turso_ext (turso 0.8.4, through db-keystore). Remove this
+  # entry when turso drops chrono. cargo deny does not currently report this
+  # transitive unmaintained crate (advisory-not-detected warning); the entry
+  # mirrors .cargo/audit.toml, where cargo audit does report it.
+  { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained; reached only via turso_core/turso_ext 0.8.4 (db-keystore), no basil use; waiting on upstream turso; tracked basil-rp0o" },
 ]
 
 [licenses]
