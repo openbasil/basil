@@ -718,7 +718,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     use std::fs;
     #[cfg(target_os = "linux")]
-    use std::os::unix::fs::{PermissionsExt, symlink};
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
     #[cfg(target_os = "linux")]
     use std::sync::Arc;
     #[cfg(target_os = "linux")]
@@ -1314,11 +1314,12 @@ mod tests {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
 
             let uid = rustix::process::geteuid().as_raw();
-            let root = std::env::current_dir().unwrap().join(format!(
+            let name = format!(
                 ".bc-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
+            );
+            let root = Self::base(uid, &name).join(name);
             fs::create_dir_all(&root).unwrap();
             fs::set_permissions(&root, fs::Permissions::from_mode(0o750)).unwrap();
             let final_directory = root.join("d");
@@ -1332,6 +1333,50 @@ mod tests {
                 listener: Some(listener),
                 uid,
             }
+        }
+
+        /// The directory the fixture root goes under (basil-ztwo): `$XDG_RUNTIME_DIR`,
+        /// else the current directory. The current directory alone overflowed
+        /// `sun_path` in long jj workspace paths, and `/tmp` fails the ancestor rule
+        /// (world-writable). A base is usable when the longest socket path a test
+        /// makes (`<root>.moved/d/original.sock`) fits in `sun_path`, and every
+        /// ancestor passes `validate_ancestor`: owned by root or `uid`, not a
+        /// symlink, no group or other write bit.
+        fn base(uid: u32, name: &str) -> PathBuf {
+            const SUN_PATH_MAX: usize = 107; // 108 bytes with the trailing NUL
+            let candidates: Vec<PathBuf> = std::env::var_os("XDG_RUNTIME_DIR")
+                .map(PathBuf::from)
+                .filter(|dir| dir.is_absolute())
+                .into_iter()
+                .chain(std::env::current_dir().ok())
+                .collect();
+            let fits = |base: &Path| {
+                base.join(format!("{name}.moved/d/original.sock"))
+                    .as_os_str()
+                    .len()
+                    <= SUN_PATH_MAX
+            };
+            let trusted = |base: &Path| {
+                base.ancestors().all(|dir| {
+                    fs::symlink_metadata(dir).is_ok_and(|meta| {
+                        !meta.file_type().is_symlink()
+                            && (meta.uid() == 0 || meta.uid() == uid)
+                            && meta.mode() & 0o022 == 0
+                    })
+                })
+            };
+            candidates
+                .iter()
+                .find(|base| fits(base) && trusted(base))
+                .cloned()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "no directory for the test socket: each of {candidates:?} is too long \
+                         for sun_path ({SUN_PATH_MAX} bytes) or has an ancestor not owned by \
+                         root or uid {uid}, or writable by group or others; set \
+                         XDG_RUNTIME_DIR to a short private directory"
+                    )
+                })
         }
 
         fn policy(&self) -> TrustedUdsPolicy {
