@@ -249,11 +249,14 @@ message GetInvocationChallengeRequest {
   // the caller intends to sign the sealed invocation with. Binds the issued
   // challenge to one proof key and partitions issuance rate limits.
   bytes jkt = 1;
-  // Opaque client source observed by a trusted local courier in front of the
-  // broker (for example a normalized client IP), used only to partition
-  // issuance rate limits. At most 128 bytes; never an identity or
-  // authorization input. Absent means the caller reached the broker
-  // locally/directly, not through a courier.
+  // Opaque client source observed by the courier in front of the broker (for
+  // example a normalized client IP), used only to partition issuance rate
+  // limits; never an identity or authorization input. Required on `courier`
+  // listeners: the courier sets it itself and must refuse a client-supplied
+  // value. 1 to 128 bytes, no control characters. Forbidden on `host`
+  // listeners. The broker scopes it beneath the listener name and the
+  // kernel-reported peer uid, so it never selects a partition outside its own
+  // listener and peer.
   optional string courier_observed_source = 2;
 }
 

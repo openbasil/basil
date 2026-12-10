@@ -10,6 +10,15 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Security
 
+- 2026-12-10 - a rejected catalog response key on a sealed invocation (unknown,
+  not class `sealing`, or not `broker_key_use=response-encryption`) now returns
+  one fixed `INVALID_REQUEST` status, `response encryption key rejected`, with
+  no key id, so a caller cannot probe the catalog before the policy decision.
+  The reason is in the `basil.audit.authz` record
+  (`response_key_rejected: <reason>`) and at debug level. Clients that matched
+  the three old messages must match the new one. `courier_observed_source` is
+  now documented as required on courier listeners and forbidden on host
+  listeners.
 - 2026-12-10 - a federated invocation whose provider token names an unknown
   key ID refetches the rule's discovery and JWKS documents at most once per
   60 s (`JwksCachePolicy::unknown_kid_refresh_interval`) while the rule's

@@ -354,6 +354,53 @@ enum ChallengeDenial {
     Denied(crate::core::challenge::ConsumeDenied),
 }
 
+/// Why a subject-key request's catalog response key was refused at SPEC
+/// rev 4.2 step 3. Never described to the caller: every variant maps to the
+/// one fixed [`response_key_rejected`] status, so a caller cannot tell an
+/// unknown key name from an existing key of another class or use. The
+/// stable token (the `Display` form) goes to the authorization audit record
+/// and debug tracing only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+enum CatalogResponseKeyRejection {
+    /// No catalog key has the requested name.
+    #[error("unknown_key")]
+    Unknown,
+    /// The key exists but is not of class `sealing`.
+    #[error("not_sealing_class")]
+    NotSealing,
+    /// The key is a sealing key without `broker_key_use=response-encryption`.
+    #[error("wrong_broker_key_use")]
+    WrongBrokerKeyUse,
+}
+
+/// A refused response recipient.
+#[derive(Debug)]
+enum ResponseRecipientRejection {
+    /// A fault in the shape of the caller's own request; the status is
+    /// returned as is because it reveals no broker state.
+    Request(Status),
+    /// A fact about the broker's catalog; the caller gets the fixed
+    /// [`response_key_rejected`] status only.
+    CatalogKey(CatalogResponseKeyRejection),
+}
+
+impl From<Status> for ResponseRecipientRejection {
+    fn from(status: Status) -> Self {
+        Self::Request(status)
+    }
+}
+
+impl ResponseRecipientRejection {
+    /// The status the caller sees: request-shape statuses verbatim, every
+    /// catalog rejection as the one opaque [`response_key_rejected`].
+    fn into_status(self) -> Status {
+        match self {
+            Self::Request(status) => status,
+            Self::CatalogKey(_) => response_key_rejected(),
+        }
+    }
+}
+
 impl BrokerGrpc {
     fn challenge_source_partition(
         &self,
@@ -595,19 +642,49 @@ impl BrokerGrpc {
         // subject-key shapes are disjoint and never fall back into one
         // another, even when an ephemeral thumbprint collides with a catalog
         // key name.
-        let response_recipient = Self::resolve_response_recipient(
+        //
+        // A catalog response key that is unknown, not a sealing key, or not
+        // a response-encryption key is answered with one fixed status
+        // (`response_key_rejected`) so the caller cannot probe the catalog
+        // before the policy decision; the reason goes to the authorization
+        // audit record and debug tracing.
+        let response_recipient = match Self::resolve_response_recipient(
             &generation,
             &sealed.claims,
             provider_evidence.is_some(),
-        )
-        .inspect_err(|_| {
-            finish_ci_audit(
-                &mut ci_audit,
-                CiTerminalStage::EnvelopeAuthority,
-                CiTerminalOutcome::Denied,
-                CiTerminalReason::EnvelopeRejected,
-            );
-        })?;
+        ) {
+            Ok(recipient) => recipient,
+            Err(rejection) => {
+                finish_ci_audit(
+                    &mut ci_audit,
+                    CiTerminalStage::EnvelopeAuthority,
+                    CiTerminalOutcome::Denied,
+                    CiTerminalReason::EnvelopeRejected,
+                );
+                if let ResponseRecipientRejection::CatalogKey(reason) = &rejection {
+                    tracing::debug!(
+                        reason = %reason,
+                        response_key_id = %sealed
+                            .claims
+                            .response_key_id
+                            .as_ref()
+                            .map_or("", key_id_for_audit),
+                        "sealed invocation response key rejected"
+                    );
+                    self.state
+                        .record_decision(&DecisionRecord::from_resolution_error(
+                            generation_id,
+                            &peer,
+                            Op::Decrypt,
+                            key_id_for_audit(&sealed.recipient_key_id),
+                            None,
+                            EvidenceState::NoMatch,
+                            &format!("response_key_rejected: {reason}"),
+                        ));
+                }
+                return Err(rejection.into_status());
+            }
+        };
 
         let Some(uid) = peer.uid else {
             self.state
@@ -1256,7 +1333,7 @@ impl BrokerGrpc {
         generation: &crate::state::Generation,
         claims: &Claims,
         provider_verified: bool,
-    ) -> Result<ResponseRecipient, Status> {
+    ) -> Result<ResponseRecipient, ResponseRecipientRejection> {
         let key_id = required_response_key_id(claims)?;
         match (provider_verified, claims.response_public_key_cose) {
             (true, Some(public)) => {
@@ -1268,7 +1345,8 @@ impl BrokerGrpc {
                     return Err(invalid_request(
                         INVOKE_OP,
                         "response key id does not match ephemeral response public key",
-                    ));
+                    )
+                    .into());
                 }
                 Ok(ResponseRecipient::Ephemeral {
                     key_id: key_id.to_string(),
@@ -1278,13 +1356,16 @@ impl BrokerGrpc {
             (true, None) => Err(invalid_request(
                 INVOKE_OP,
                 "provider-proof request is missing an ephemeral response public key",
-            )),
+            )
+            .into()),
             (false, Some(_)) => Err(invalid_request(
                 INVOKE_OP,
                 "ephemeral response public key requires verified provider proof",
-            )),
+            )
+            .into()),
             (false, None) => {
-                Self::validate_catalog_response_encryption_key(generation, key_id)?;
+                Self::validate_catalog_response_encryption_key(generation, key_id)
+                    .map_err(ResponseRecipientRejection::CatalogKey)?;
                 Ok(ResponseRecipient::Catalog {
                     key_id: key_id.to_string(),
                 })
@@ -1295,29 +1376,17 @@ impl BrokerGrpc {
     fn validate_catalog_response_encryption_key(
         generation: &crate::state::Generation,
         key_id: &str,
-    ) -> Result<(), Status> {
+    ) -> Result<(), CatalogResponseKeyRejection> {
         let Some(key) = generation.catalog().keys.get(key_id) else {
-            return Err(invalid_request(
-                INVOKE_OP,
-                format!("unknown response encryption key `{key_id}`"),
-            ));
+            return Err(CatalogResponseKeyRejection::Unknown);
         };
         if key.class != Class::Sealing {
-            return Err(invalid_request(
-                INVOKE_OP,
-                "response encryption key must be class `sealing`",
-            ));
+            return Err(CatalogResponseKeyRejection::NotSealing);
         }
         match key.labels.get(BROKER_KEY_USE_LABEL) {
-            Some(actual) if actual == BROKER_RESPONSE_ENCRYPTION_USE => {}
-            _ => {
-                return Err(invalid_request(
-                    INVOKE_OP,
-                    "response encryption key missing expected `broker_key_use`",
-                ));
-            }
+            Some(actual) if actual == BROKER_RESPONSE_ENCRYPTION_USE => Ok(()),
+            _ => Err(CatalogResponseKeyRejection::WrongBrokerKeyUse),
         }
-        Ok(())
     }
 
     async fn validate_catalog_response_encryption_key_material(
@@ -1981,6 +2050,19 @@ fn predicate_signature_verifies(
 fn decode_ed25519_public(public: &str) -> Option<[u8; crate::ed25519_sign::PUBLIC_KEY_LEN]> {
     let bytes = URL_SAFE_NO_PAD.decode(public.as_bytes()).ok()?;
     bytes.try_into().ok()
+}
+
+/// The fixed message of [`response_key_rejected`].
+const RESPONSE_KEY_REJECTED: &str = "response encryption key rejected";
+
+/// The one status for a catalog response encryption key refused at SPEC
+/// rev 4.2 step 3 (unknown name, not class `sealing`, or not
+/// `broker_key_use=response-encryption`): `INVALID_REQUEST` with the fixed
+/// message `response encryption key rejected` and no key id. The reason is
+/// recorded in the `basil.audit.authz` record as
+/// `response_key_rejected: <token>` and in debug tracing.
+fn response_key_rejected() -> Status {
+    invalid_request(INVOKE_OP, RESPONSE_KEY_REJECTED)
 }
 
 fn unauthorized_invocation() -> Status {
@@ -2816,7 +2898,8 @@ mod tests {
 
         let missing = request_claims(b"provider-missing-response-key");
         let status = BrokerGrpc::resolve_response_recipient(&generation, &missing, true)
-            .expect_err("verified provider proof requires an ephemeral response key");
+            .expect_err("verified provider proof requires an ephemeral response key")
+            .into_status();
         assert_eq!(status.code(), Code::InvalidArgument);
         assert!(status.message().contains("missing an ephemeral response"));
 
@@ -2825,7 +2908,8 @@ mod tests {
         injected.response_key_id = Some(key_id(&public.thumbprint()));
         injected.response_public_key_cose = Some(public);
         let status = BrokerGrpc::resolve_response_recipient(&generation, &injected, false)
-            .expect_err("subject-key mode forbids an ephemeral response key");
+            .expect_err("subject-key mode forbids an ephemeral response key")
+            .into_status();
         assert_eq!(status.code(), Code::InvalidArgument);
         assert!(
             status
@@ -2836,7 +2920,8 @@ mod tests {
         let mut substituted = injected.clone();
         substituted.response_key_id = Some(key_id(RESPONSE_SEALING_KEY));
         let status = BrokerGrpc::resolve_response_recipient(&generation, &substituted, true)
-            .expect_err("provider response key substitution must fail closed");
+            .expect_err("provider response key substitution must fail closed")
+            .into_status();
         assert_eq!(status.code(), Code::InvalidArgument);
         assert!(status.message().contains("does not match"));
 
@@ -3931,6 +4016,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn catalog_response_key_rejections_are_opaque_and_audited() {
+        let path = std::env::temp_dir().join(format!(
+            "basil-response-key-rejection-audit-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ));
+        let audit = Arc::new(AuditLog::open(&path).expect("open test audit log"));
+        let fixture = fixture_with_audit(Some(audit));
+
+        let probes = ["unknown.response", TARGET_SIGNING_KEY, REQUEST_SEALING_KEY];
+        let mut statuses = Vec::new();
+        for probe in probes {
+            let mut claims = request_claims(probe.as_bytes());
+            claims.response_key_id = Some(key_id(probe));
+            let message =
+                sealed_request_with(&fixture, claims, CONTENT_TYPE_SIGN_REQUEST, &sign_body())
+                    .await;
+            statuses.push(prepare_err(&fixture, message).await);
+        }
+        drop(fixture);
+
+        let first = &statuses[0];
+        assert_eq!(first.code(), Code::InvalidArgument);
+        assert!(first.message().contains(RESPONSE_KEY_REJECTED));
+        for status in &statuses {
+            assert_eq!(status.code(), first.code());
+            assert_eq!(status.message(), first.message());
+            assert_eq!(status.details(), first.details());
+            for probe in probes {
+                assert!(
+                    !status.message().contains(probe),
+                    "status must not name the key id {probe}"
+                );
+            }
+        }
+
+        let contents = std::fs::read_to_string(&path).expect("read flushed audit log");
+        let reasons = contents
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("audit JSON"))
+            .filter(|value| value["event_kind"] == "basil.audit.authz")
+            .map(|value| value["reason"].as_str().unwrap_or_default().to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            reasons,
+            [
+                "response_key_rejected: unknown_key",
+                "response_key_rejected: not_sealing_class",
+                "response_key_rejected: wrong_broker_key_use",
+            ]
+        );
+        std::fs::remove_file(path).expect("remove test audit log");
+    }
+
+    #[tokio::test]
     async fn request_claim_key_and_subject_mismatches_fail_closed() {
         let fixture = fixture();
 
@@ -3948,7 +4087,7 @@ mod tests {
             Code::InvalidArgument,
         )
         .await;
-        assert!(status.message().contains("unknown response encryption key"));
+        assert!(status.message().contains(RESPONSE_KEY_REJECTED));
 
         let mut wrong_response_class = request_claims(b"wrong-response-class");
         wrong_response_class.response_key_id = Some(key_id(TARGET_SIGNING_KEY));
@@ -3964,7 +4103,7 @@ mod tests {
             Code::InvalidArgument,
         )
         .await;
-        assert!(status.message().contains("must be class `sealing`"));
+        assert!(status.message().contains(RESPONSE_KEY_REJECTED));
 
         let mut wrong_recipient = fixture.request_public.clone();
         wrong_recipient.key_id = key_id("other.request.sealing");
@@ -3999,7 +4138,7 @@ mod tests {
             Code::InvalidArgument,
         )
         .await;
-        assert!(status.message().contains("unknown response encryption key"));
+        assert!(status.message().contains(RESPONSE_KEY_REJECTED));
 
         let mut forged_subject = request_claims(b"forged-subject");
         forged_subject.issuer = Some(subject("mallory"));

@@ -640,15 +640,13 @@ fn proof_key_cose(public: &[u8; 32]) -> Vec<u8> {
 /// key. Naming any other catalog key — an unknown name, a non-sealing key, or a
 /// sealing key that does not carry `broker_key_use=response-encryption` — must
 /// be refused, so a caller can never steer the broker into sealing its answer
-/// to an X25519 key the caller controls.
+/// to an X25519 key the caller controls. All three refusals carry one fixed
+/// status that names no key id, so a caller cannot probe the catalog.
 async fn response_key_substitution_is_denied(client: &mut InvocationServiceClient<Channel>) {
     let signer =
         Ed25519Signer::from_secret_bytes(text_key("subject"), &Zeroizing::new(SUBJECT_SEED));
-    for (response_key, fragment) in [
-        ("no.such.key", "unknown response encryption key"),
-        ("web.tls.signing_key", "must be class `sealing`"),
-        ("pqc.seal", "broker_key_use"),
-    ] {
+    let mut messages = Vec::new();
+    for response_key in ["no.such.key", "web.tls.signing_key", "pqc.seal"] {
         let message = build_subject_request(&signer, response_key).await;
         let status = client
             .invoke(SealedRequest {
@@ -663,11 +661,23 @@ async fn response_key_substitution_is_denied(client: &mut InvocationServiceClien
             "response key `{response_key}`: unexpected status {status:?}"
         );
         assert!(
-            status.message().contains(fragment),
-            "response key `{response_key}`: message {:?} does not name `{fragment}`",
+            status
+                .message()
+                .contains("response encryption key rejected"),
+            "response key `{response_key}`: unexpected message {:?}",
             status.message()
         );
+        assert!(
+            !status.message().contains(response_key),
+            "response key `{response_key}`: message {:?} names the key id",
+            status.message()
+        );
+        messages.push(status.message().to_string());
     }
+    assert!(
+        messages.windows(2).all(|pair| pair[0] == pair[1]),
+        "catalog response-key rejections must be indistinguishable: {messages:?}"
+    );
 
     // Control: the designated key IS accepted as a response key, so the three
     // denials above are attributable to the substitution and not to the
