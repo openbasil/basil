@@ -596,7 +596,14 @@ impl AdminService for BrokerGrpc {
         }))
     }
 
-    /// Return the stable-id ordered, globally bounded accepted-connection inventory.
+    /// Return the stable-id ordered, globally bounded accepted-connection
+    /// inventory together with the named listener rewire diagnostics.
+    ///
+    /// Both are read only after `op:connection_status` over
+    /// `broker.connections` is allowed, so the operator-authored socket paths
+    /// in the diagnostics are never disclosed to a denied caller. The two
+    /// snapshots are taken under separate locks and are not atomic with each
+    /// other; that is acceptable for advisory configuration-attention state.
     async fn list_connections(
         &self,
         request: Request<pb::ListConnectionsRequest>,
@@ -615,7 +622,10 @@ impl AdminService for BrokerGrpc {
             .iter()
             .map(connection_info)
             .collect();
-        Ok(Response::new(pb::ListConnectionsResponse { connections }))
+        Ok(Response::new(pb::ListConnectionsResponse {
+            connections,
+            rewire_required: rewire_required(&self.state),
+        }))
     }
 
     /// Deliberately terminate a bounded OR-set of exact or typed connections.
@@ -942,7 +952,8 @@ fn rewire_diagnostic(
     }
 }
 
-/// Snapshot the persistent rewire diagnostics for a gated `Reload` response.
+/// Snapshot the persistent rewire diagnostics for a gated response: `Reload`
+/// (behind `op:reload`) or `ListConnections` (behind `op:connection_status`).
 fn rewire_required(state: &BrokerState) -> Vec<pb::RewireDiagnostic> {
     state
         .connections()
@@ -2158,6 +2169,7 @@ mod tests {
             .expect("exact inventory grant")
             .into_inner();
         assert!(response.connections.is_empty());
+        assert!(response.rewire_required.is_empty());
 
         let mut denied_drop = Request::new(pb::DropConnectionsRequest {
             selectors: vec![pb::ConnectionSelector {
@@ -2196,6 +2208,101 @@ mod tests {
             .into_inner();
         assert_eq!(response.matched, 0);
         assert_eq!(response.cancelled, 0);
+    }
+
+    fn one_host_listener(path: &str) -> crate::transport::listener::ListenerConfigSet {
+        use crate::transport::listener::{
+            LegacyListenerConfig, ListenerConfigInput, ListenerConfigSet,
+        };
+        ListenerConfigSet::resolve(
+            BTreeMap::from([(
+                "aux".to_string(),
+                ListenerConfigInput {
+                    listener_type: ListenerType::Host,
+                    path: std::path::PathBuf::from(path),
+                    mode: None,
+                    group: None,
+                },
+            )]),
+            LegacyListenerConfig::default(),
+        )
+        .expect("listener set resolves")
+    }
+
+    #[tokio::test]
+    async fn connection_inventory_names_rewire_diagnostics_only_for_the_inventory_grant() {
+        use prost::Message as _;
+
+        const OLD: &str = "/run/basil/rewire-canary-old.sock";
+        const NEW: &str = "/run/basil/rewire-canary-new.sock";
+        let (grpc, _inputs) = reload_grpc();
+        grpc.state
+            .connections()
+            .rewire()
+            .apply(crate::transport::rewire::rewire_updates(
+                &one_host_listener(OLD),
+                &one_host_listener(NEW),
+                2,
+                1_000,
+            ));
+
+        let mut inventory = Request::new(pb::ListConnectionsRequest {});
+        attach_host_peer(&mut inventory, 4246);
+        let response = grpc
+            .list_connections(inventory)
+            .await
+            .expect("inventory grant reads the diagnostics")
+            .into_inner();
+        assert_eq!(
+            response.rewire_required,
+            vec![pb::RewireDiagnostic {
+                listener: "aux".to_string(),
+                previous_path: OLD.to_string(),
+                new_path: NEW.to_string(),
+                applied_generation: 2,
+                recorded_at_unix: 1_000,
+            }]
+        );
+
+        for uid in [4242, 4247, 7] {
+            let mut denied = Request::new(pb::ListConnectionsRequest {});
+            attach_host_peer(&mut denied, uid);
+            let status = grpc
+                .list_connections(denied)
+                .await
+                .expect_err("only op:connection_status reads the inventory");
+            assert_eq!(status.code(), Code::PermissionDenied, "uid {uid}");
+            let rendered = format!("{} {:?}", status.message(), status.details());
+            assert!(!rendered.contains(OLD), "uid {uid}: {rendered}");
+            assert!(!rendered.contains(NEW), "uid {uid}: {rendered}");
+        }
+
+        let mut status = Request::new(pb::StatusRequest {});
+        attach_host_peer(&mut status, 7);
+        let encoded = grpc
+            .status(status)
+            .await
+            .expect("resolved subject reads status")
+            .into_inner()
+            .encode_to_vec();
+        assert!(!contains_bytes(&encoded, OLD.as_bytes()));
+        assert!(!contains_bytes(&encoded, NEW.as_bytes()));
+
+        let readiness = grpc
+            .readiness(Request::new(pb::ReadinessRequest {}))
+            .await
+            .expect("readiness is ungated")
+            .into_inner();
+        assert_eq!(readiness.listeners_rewire_required, 1);
+        let encoded = readiness.encode_to_vec();
+        assert!(!contains_bytes(&encoded, OLD.as_bytes()));
+        assert!(!contains_bytes(&encoded, NEW.as_bytes()));
+    }
+
+    fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
     }
 
     #[tokio::test]

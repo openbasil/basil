@@ -498,7 +498,9 @@ pub enum Command {
 
 #[derive(Debug, Subcommand)]
 pub enum ConnectionsCommand {
-    /// List the stable-id ordered bounded accepted-connection inventory.
+    /// List the bounded accepted-connection inventory in stable id order, then
+    /// any listener still awaiting an external rewire. Requires
+    /// `op:connection_status`.
     List {
         /// Emit a machine-readable JSON object.
         #[arg(long)]
@@ -1317,7 +1319,7 @@ async fn reload(client: &mut Client, check: bool, json: bool) -> Result<()> {
         println!("key_count: {}", r.key_count);
         println!("grant_count: {}", r.grant_count);
         print_listener_impacts(&r, "listener change");
-        print_rewire_required(&r);
+        print_rewire_required(&r.rewire_required);
     } else {
         println!("applied: {}", r.applied);
         println!("previous_generation: {}", r.previous_generation);
@@ -1325,7 +1327,7 @@ async fn reload(client: &mut Client, check: bool, json: bool) -> Result<()> {
         println!("key_count: {}", r.key_count);
         println!("grant_count: {}", r.grant_count);
         print_listener_impacts(&r, "listener change");
-        print_rewire_required(&r);
+        print_rewire_required(&r.rewire_required);
     }
     if reload_exit_code(&r) != 0 {
         // Exit 1 = "rejected" (the candidate did not validate / changed a
@@ -1349,13 +1351,12 @@ async fn connections(client: &mut Client, command: ConnectionsCommand) -> Result
 }
 
 async fn list_connections(client: &mut Client, json: bool) -> Result<()> {
-    let connections = client.connections().await?;
+    let inventory = client.connections().await?;
     if json {
-        let values = connections.iter().map(connection_json).collect::<Vec<_>>();
-        println!("{}", serde_json::json!({ "connections": values }));
+        println!("{}", connections_json(&inventory));
         return Ok(());
     }
-    for connection in &connections {
+    for connection in &inventory.connections {
         println!(
             "id={} listener={} type={} pid={} uid={} gid={} domain={} subject={} identity={} cancelling={} streams={}",
             connection.id,
@@ -1375,6 +1376,7 @@ async fn list_connections(client: &mut Client, json: bool) -> Result<()> {
             connection.active_streams,
         );
     }
+    print_rewire_required(&inventory.rewire_required);
     Ok(())
 }
 
@@ -1436,6 +1438,35 @@ fn parse_systemd_selector(value: &str) -> Result<AgentConnectionSelector> {
         unit: value.to_string(),
         manager_uid: None,
     })
+}
+
+/// The `--json` object for `basil connections list`: the inventory in stable id
+/// order and the listener rewire diagnostics (always present, empty when none),
+/// with the same per-entry fields `basil reload --json` emits.
+fn connections_json(inventory: &basil::AgentConnectionInventory) -> serde_json::Value {
+    serde_json::json!({
+        "connections": inventory.connections.iter().map(connection_json).collect::<Vec<_>>(),
+        "rewire_required": rewire_required_json(&inventory.rewire_required),
+    })
+}
+
+/// The shared JSON array of persistent rewire diagnostics, used by both
+/// `basil reload --json` and `basil connections list --json`.
+fn rewire_required_json(entries: &[basil::AgentRewireDiagnostic]) -> serde_json::Value {
+    serde_json::Value::Array(
+        entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "listener": entry.listener,
+                    "previous_path": entry.previous_path,
+                    "new_path": entry.new_path,
+                    "applied_generation": entry.applied_generation,
+                    "recorded_at_unix": entry.recorded_at_unix,
+                })
+            })
+            .collect(),
+    )
 }
 
 fn connection_json(connection: &AgentConnection) -> serde_json::Value {
@@ -1511,13 +1542,7 @@ fn reload_json(r: &basil::AgentReload) -> serde_json::Value {
             "previous_path": impact.previous_path,
             "new_path": impact.new_path,
         })).collect::<Vec<_>>(),
-        "rewire_required": r.rewire_required.iter().map(|entry| serde_json::json!({
-            "listener": entry.listener,
-            "previous_path": entry.previous_path,
-            "new_path": entry.new_path,
-            "applied_generation": entry.applied_generation,
-            "recorded_at_unix": entry.recorded_at_unix,
-        })).collect::<Vec<_>>(),
+        "rewire_required": rewire_required_json(&r.rewire_required),
     })
 }
 
@@ -1550,8 +1575,8 @@ fn print_listener_impacts(r: &basil::AgentReload, label: &str) {
 }
 
 /// Human-readable persistent rewire diagnostics (one line per listener).
-fn print_rewire_required(r: &basil::AgentReload) {
-    for entry in &r.rewire_required {
+fn print_rewire_required(entries: &[basil::AgentRewireDiagnostic]) {
+    for entry in entries {
         println!(
             "rewire_required: {} ({} -> {}, since generation {})",
             entry.listener, entry.previous_path, entry.new_path, entry.applied_generation,
@@ -1746,14 +1771,15 @@ const fn aead_name(value: AeadAlgorithm) -> &'static str {
 mod tests {
     use super::{
         Command as ClientCommand, KeyMaterial, ManifestEntry, check_import_set,
-        connection_listener_token, explain_json, health_json, key_material, parse_systemd_selector,
-        ready_exit_code, ready_json, reload_exit_code, reload_json, revoke_json, status_json,
+        connection_listener_token, connections_json, explain_json, health_json, key_material,
+        parse_systemd_selector, ready_exit_code, ready_json, reload_exit_code, reload_json,
+        revoke_json, status_json,
     };
     use crate::Cli;
     use basil::{
-        AgentConnectionListener, AgentConnectionSelector, AgentDecision, AgentExplanation,
-        AgentHealth, AgentReadiness, AgentReload, AgentRevocation, MatchedRule, ReadinessReason,
-        ReloadRejection,
+        AgentConnection, AgentConnectionDomain, AgentConnectionListener, AgentConnectionSelector,
+        AgentDecision, AgentExplanation, AgentHealth, AgentReadiness, AgentReload, AgentRevocation,
+        MatchedRule, ReadinessReason, ReloadRejection,
     };
     use clap::Parser;
     use std::path::Path;
@@ -2619,6 +2645,53 @@ mod tests {
             listener_impacts: Vec::new(),
             rewire_required: Vec::new(),
         }
+    }
+
+    #[test]
+    fn connections_json_shape_carries_connections_and_rewire_required() {
+        let inventory = basil::AgentConnectionInventory {
+            connections: vec![AgentConnection {
+                id: 42,
+                listener_name: "host".to_string(),
+                listener_type: AgentConnectionListener::Host,
+                pid: Some(100),
+                uid: Some(1000),
+                gid: Some(1000),
+                domain: AgentConnectionDomain::HostProcess,
+                subject: "svc.app".to_string(),
+                systemd: None,
+                cancellation_requested: false,
+                active_streams: 0,
+            }],
+            rewire_required: vec![basil::AgentRewireDiagnostic {
+                listener: "aux".to_string(),
+                previous_path: "/run/basil/aux.sock".to_string(),
+                new_path: "/run/basil/aux2.sock".to_string(),
+                applied_generation: 3,
+                recorded_at_unix: 1_700_000_000,
+            }],
+        };
+        let v = connections_json(&inventory);
+        assert_eq!(v["connections"][0]["id"], serde_json::json!(42));
+        let rewire = &v["rewire_required"][0];
+        assert_eq!(rewire["listener"], serde_json::json!("aux"));
+        assert_eq!(
+            rewire["previous_path"],
+            serde_json::json!("/run/basil/aux.sock")
+        );
+        assert_eq!(
+            rewire["new_path"],
+            serde_json::json!("/run/basil/aux2.sock")
+        );
+        assert_eq!(rewire["applied_generation"], serde_json::json!(3));
+        assert_eq!(rewire["recorded_at_unix"], serde_json::json!(1_700_000_000));
+
+        let empty = connections_json(&basil::AgentConnectionInventory {
+            connections: Vec::new(),
+            rewire_required: Vec::new(),
+        });
+        assert_eq!(empty["connections"], serde_json::json!([]));
+        assert_eq!(empty["rewire_required"], serde_json::json!([]));
     }
 
     #[test]

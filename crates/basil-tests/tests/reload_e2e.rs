@@ -171,6 +171,30 @@ fn remove_reader_grant(policy_path: &std::path::Path) {
     .expect("write edited policy fixture");
 }
 
+/// Append a `test-connection-status` rule granting the running uid
+/// `op:connection_status` over `broker.connections` to the on-disk policy. The
+/// shared prefill policy grants `op:reload` but not the inventory op; this
+/// reloadable policy-only edit lets one test show both sides of the gate.
+fn grant_connection_status(policy_path: &std::path::Path) {
+    let text = std::fs::read_to_string(policy_path).expect("read policy fixture");
+    let mut policy: serde_json::Value = serde_json::from_str(&text).expect("policy is valid JSON");
+    policy
+        .get_mut("rules")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("policy has a rules array")
+        .push(serde_json::json!({
+            "id": "test-connection-status",
+            "subjects": ["test-runner"],
+            "action": ["op:connection_status"],
+            "target": ["broker.connections"],
+        }));
+    std::fs::write(
+        policy_path,
+        serde_json::to_vec_pretty(&policy).expect("reserialize policy"),
+    )
+    .expect("write edited policy fixture");
+}
+
 /// Repath [`KV_KEY`] in the on-disk catalog to a DIFFERENT backend locator. The
 /// key's `path` is part of the restart-only routing shape, so `reload_generation`
 /// REJECTS this candidate (`RoutingShapeChanged`) and keeps the prior generation
@@ -682,7 +706,8 @@ async fn drive_rpc_engine(engine: Engine, tag: &str, addr: &str) {
 // exact active counts, an active listener BLOCKS the transition with the
 // structured `listener_transition_blocked` rejection, and an applied path
 // change is reported as a persistent `rewire_required` diagnostic on the gated
-// reload surface plus a COUNT on the ungated readiness probe (basil-9tj.15).
+// reload and connection-inventory surfaces plus a COUNT on the ungated
+// readiness probe (basil-9tj.15, basil-7ghe).
 // ===========================================================================
 
 /// One listener-impact JSON entry by name, or panic with the whole document.
@@ -728,6 +753,88 @@ fn write_listener_config(
         }
     }
     std::fs::write(harness.config_path(), config).expect("write typed listener config");
+}
+
+/// The outcome of the REAL `basil connections list --json` CLI: its exit code,
+/// the parsed stdout object (`Null` when none was printed), and stdout plus
+/// stderr so a denial can be checked for leaked socket paths.
+#[derive(Debug)]
+struct CliConnections {
+    exit_code: i32,
+    raw: serde_json::Value,
+    output: String,
+}
+
+/// Shell `basil --socket <socket> connections list --json` (gated by
+/// `op:connection_status`) and parse its printed inventory object.
+fn basil_connections_list(socket: &str) -> CliConnections {
+    let cli = repo_root().join("target/debug/basil");
+    let out = Command::new(&cli)
+        .args(["--socket", socket, "connections", "list", "--json"])
+        .output()
+        .unwrap_or_else(|e| panic!("spawn {} connections list: {e}", cli.display()));
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let raw = stdout
+        .lines()
+        .rev()
+        .find(|l| l.trim_start().starts_with('{'))
+        .map_or(serde_json::Value::Null, |line| {
+            serde_json::from_str(line)
+                .unwrap_or_else(|e| panic!("parse `basil connections list` json {line:?}: {e}"))
+        });
+    CliConnections {
+        exit_code: out.status.code().unwrap_or(-1),
+        raw,
+        output: format!("{stdout}{stderr}"),
+    }
+}
+
+/// The reload-only test uid is denied `basil connections list`, and neither the
+/// denial's stdout nor its stderr names any of `paths`.
+fn assert_inventory_denied_without_paths(socket: &str, paths: &[&std::path::Path], name: &str) {
+    let denied = basil_connections_list(socket);
+    assert_ne!(
+        denied.exit_code, 0,
+        "[{name}] inventory needs op:connection_status: {denied:?}"
+    );
+    for path in paths {
+        assert!(
+            !denied.output.contains(&path.display().to_string()),
+            "[{name}] a denied inventory leaks no socket path: {denied:?}"
+        );
+    }
+}
+
+/// With `op:connection_status` granted, `basil connections list --json` lists
+/// live connections and exactly the `aux` rewire diagnostic recorded by the
+/// generation-3 repath.
+fn assert_inventory_lists_aux_rewire(
+    socket: &str,
+    aux: &std::path::Path,
+    aux2: &std::path::Path,
+    name: &str,
+) {
+    let listed = basil_connections_list(socket);
+    assert_eq!(
+        listed.exit_code, 0,
+        "[{name}] inventory granted: {listed:?}"
+    );
+    let rewire = listed.raw["rewire_required"]
+        .as_array()
+        .unwrap_or_else(|| panic!("[{name}] rewire_required is an array: {listed:?}"));
+    assert_eq!(rewire.len(), 1, "{:#}", listed.raw);
+    assert_eq!(rewire[0]["listener"], "aux");
+    assert_eq!(rewire[0]["previous_path"], aux.display().to_string());
+    assert_eq!(rewire[0]["new_path"], aux2.display().to_string());
+    assert_eq!(rewire[0]["applied_generation"], 3);
+    assert!(
+        listed.raw["connections"]
+            .as_array()
+            .is_some_and(|connections| !connections.is_empty()),
+        "[{name}] the inventory lists live connections: {:#}",
+        listed.raw
+    );
 }
 
 /// Drive one engine through the listener impact / rewire diagnostics legs.
@@ -807,8 +914,12 @@ async fn drive_listener_engine(engine: Engine, tag: &str, addr: &str) {
         1,
         "[{name}] readiness counts the pending rewire"
     );
-    // The diagnostic PERSISTS across an unrelated applied reload.
+    // `op:reload` does not imply the connection inventory.
+    assert_inventory_denied_without_paths(&socket_str, &[&aux, &aux2], name);
+    // The diagnostic PERSISTS across an unrelated applied reload, which also
+    // grants the test uid the inventory op.
     set_description(&harness.catalog_path(), "rewire-persistence (basil-9tj.15)");
+    grant_connection_status(&harness.policy_path());
     let r = basil_reload(&socket_str, false);
     assert_eq!(r.exit_code, 0, "{r:?}");
     wait_for_generation(&mut client, 4, &format!("[{name}] unrelated reload")).await;
@@ -818,6 +929,8 @@ async fn drive_listener_engine(engine: Engine, tag: &str, addr: &str) {
         "[{name}] rewire diagnostic persists: {:#}",
         r.raw
     );
+    // The gated connection inventory names the same diagnostic.
+    assert_inventory_lists_aux_rewire(&socket_str, &aux, &aux2, name);
 
     // --- 4. an ACTIVE listener blocks its own reconfiguration: the rejection
     //        is the structured `listener_transition_blocked` with the exact
@@ -870,6 +983,17 @@ async fn drive_listener_engine(engine: Engine, tag: &str, addr: &str) {
             .listeners_rewire_required,
         0,
         "[{name}] readiness count returns to zero"
+    );
+    let listed = basil_connections_list(&socket_str);
+    assert_eq!(
+        listed.exit_code, 0,
+        "[{name}] inventory after revert: {listed:?}"
+    );
+    assert_eq!(
+        listed.raw["rewire_required"].as_array().map(Vec::len),
+        Some(0),
+        "[{name}] the inventory drops the resolved diagnostic: {:#}",
+        listed.raw
     );
     eprintln!(
         "RELOAD-LISTENER[{name}]: add/apply/repath/rewire-persist/blocked/revert all verified"

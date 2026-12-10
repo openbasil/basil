@@ -9,9 +9,9 @@ use tokio::runtime::Runtime;
 
 use crate::Client;
 use crate::client::{
-    AgentConnection, AgentConnectionDrop, AgentConnectionSelector, AgentExplanation, AgentHealth,
-    AgentReadiness, AgentReload, AgentRevocation, AgentStatus, AllowedNatsSigner, ImportEntry,
-    InvocationChallenge, IssuedCertificate, KeyHandle, MintedJwt, NatsJwtValidation,
+    AgentConnectionDrop, AgentConnectionInventory, AgentConnectionSelector, AgentExplanation,
+    AgentHealth, AgentReadiness, AgentReload, AgentRevocation, AgentStatus, AllowedNatsSigner,
+    ImportEntry, InvocationChallenge, IssuedCertificate, KeyHandle, MintedJwt, NatsJwtValidation,
     NatsUserPermissions, NixCacheEnrollment, NixCacheKey, NixCacheSignature, SecretValue,
     SignNatsJwtOptions,
 };
@@ -455,8 +455,9 @@ impl BlockingClient {
         self.runtime.block_on(self.inner.reload(check))
     }
 
-    /// Return the permission-gated bounded accepted-connection inventory.
-    pub fn connections(&mut self) -> Result<Vec<AgentConnection>> {
+    /// Return the permission-gated bounded accepted-connection inventory
+    /// together with the named listener rewire diagnostics.
+    pub fn connections(&mut self) -> Result<AgentConnectionInventory> {
         self.runtime.block_on(self.inner.connections())
     }
 

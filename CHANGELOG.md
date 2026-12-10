@@ -98,12 +98,23 @@ SPDX-License-Identifier: Apache-2.0
   `..JwksCachePolicy::default()`. `GenerationJwksCache::try_begin_refresh` now
   gates revalidation only, and `should_refresh_on_unknown_kid` returns `false`
   within the longer interval while a key set is servable.
+- 2026-12-10 - `Client::connections` and `BlockingClient::connections`
+  return the new `AgentConnectionInventory` (`connections`,
+  `rewire_required`) instead of `Vec<AgentConnection>`.
 - 2026-12-08 - the minimum supported Rust version of `basil`, `basil-proto`
   and `basil-nats` rises from 1.85 to 1.88. The fixed ctutils and ml-kem
   releases need Rust 1.87.
 
 ### Changed
 
+- 2026-12-10 - `ListConnections` and `basil connections list [--json]` also
+  return the named listener rewire diagnostics (`rewire_required`, the entries
+  `Reload` returns), so a subject with `op:connection_status` and no
+  `op:reload` can list listeners still awaiting an external rewire without a
+  reload validation pass. An existing `op:connection_status` grant therefore
+  now also reveals the old and new socket paths of those listeners. The JSON
+  object gains an always-present `rewire_required` array; `Status` and
+  `Readiness` are unchanged (readiness keeps the count only).
 - 2026-12-10 - new `ProviderCatalog::select_verified` selects exactly one rule
   from verified provider claims. The federated invocation path now requires
   it to name the rule that verified the token, and denies with the uniform

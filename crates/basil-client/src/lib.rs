@@ -27,13 +27,14 @@ pub use basil_proto::broker::v1::{
     NixCacheEnrollmentDisposition, SigningAlgorithm,
 };
 pub use client::{
-    AgentConnection, AgentConnectionDomain, AgentConnectionDrop, AgentConnectionListener,
-    AgentConnectionSelector, AgentDecision, AgentExplanation, AgentHealth, AgentListenerChange,
-    AgentListenerImpact, AgentReadiness, AgentReload, AgentRevocation, AgentRewireDiagnostic,
-    AgentStatus, AgentSystemdIdentity, AllowedNatsSigner, Client, ImportEntry, InvocationChallenge,
-    IssuedCertificate, KeyHandle, MatchedRule, MintedJwt, NatsJwtValidation,
-    NatsJwtValidationReason, NatsUserPermissions, NixCacheEnrollment, NixCacheKey,
-    NixCacheSignature, ReadinessReason, ReloadRejection, SecretValue, SignNatsJwtOptions,
+    AgentConnection, AgentConnectionDomain, AgentConnectionDrop, AgentConnectionInventory,
+    AgentConnectionListener, AgentConnectionSelector, AgentDecision, AgentExplanation, AgentHealth,
+    AgentListenerChange, AgentListenerImpact, AgentReadiness, AgentReload, AgentRevocation,
+    AgentRewireDiagnostic, AgentStatus, AgentSystemdIdentity, AllowedNatsSigner, Client,
+    ImportEntry, InvocationChallenge, IssuedCertificate, KeyHandle, MatchedRule, MintedJwt,
+    NatsJwtValidation, NatsJwtValidationReason, NatsUserPermissions, NixCacheEnrollment,
+    NixCacheKey, NixCacheSignature, ReadinessReason, ReloadRejection, SecretValue,
+    SignNatsJwtOptions,
 };
 pub use client_sync::BlockingClient;
 pub use error::{Error, Result};

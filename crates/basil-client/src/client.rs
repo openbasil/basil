@@ -320,7 +320,8 @@ pub struct AgentReadiness {
     /// Listeners whose socket path changed in an applied reload and whose
     /// externally generated wiring has not been regenerated (`rewire-required`).
     /// A count only on this ungated probe; the named diagnostics are returned by
-    /// the permission-gated [`Client::reload`]. Configuration-attention state:
+    /// the permission-gated [`Client::connections`] and [`Client::reload`].
+    /// Configuration-attention state:
     /// it never blocks readiness and never affects authorization.
     pub listeners_rewire_required: u32,
 }
@@ -500,6 +501,17 @@ pub struct AgentConnection {
     pub active_streams: u32,
 }
 
+/// The broker's bounded accepted-connection inventory together with the
+/// listener rewire diagnostics, returned by [`Client::connections`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentConnectionInventory {
+    /// Accepted connections in stable id order.
+    pub connections: Vec<AgentConnection>,
+    /// Persistent rewire diagnostics still awaiting external wiring
+    /// regeneration, in stable listener-name order.
+    pub rewire_required: Vec<AgentRewireDiagnostic>,
+}
+
 /// Exact typed selector for [`Client::drop_connections`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -557,6 +569,21 @@ fn agent_connection(connection: pb::ConnectionInfo) -> AgentConnection {
         }),
         cancellation_requested: connection.cancellation_requested,
         active_streams: connection.active_streams,
+    }
+}
+
+fn agent_connection_inventory(response: pb::ListConnectionsResponse) -> AgentConnectionInventory {
+    AgentConnectionInventory {
+        connections: response
+            .connections
+            .into_iter()
+            .map(agent_connection)
+            .collect(),
+        rewire_required: response
+            .rewire_required
+            .into_iter()
+            .map(agent_rewire_diagnostic)
+            .collect(),
     }
 }
 
@@ -1677,19 +1704,20 @@ impl Client {
         })
     }
 
-    /// Return the permission-gated, globally bounded active connection inventory.
-    pub async fn connections(&mut self) -> Result<Vec<AgentConnection>> {
+    /// Return the permission-gated, globally bounded active connection inventory
+    /// together with the named listener rewire diagnostics.
+    ///
+    /// Requires `op:connection_status` over `broker.connections`. The
+    /// diagnostics are the same entries [`Client::reload`] returns, so a
+    /// subject without `op:reload` can still enumerate listeners awaiting an
+    /// external rewire; they include operator-authored socket paths.
+    pub async fn connections(&mut self) -> Result<AgentConnectionInventory> {
         let response = Self::bounded(
             self.default_timeout,
             self.admin.list_connections(pb::ListConnectionsRequest {}),
         )
         .await?;
-        Ok(response
-            .into_inner()
-            .connections
-            .into_iter()
-            .map(agent_connection)
-            .collect())
+        Ok(agent_connection_inventory(response.into_inner()))
     }
 
     /// Deliberately terminate connections matching a bounded typed selector set.
@@ -2306,10 +2334,14 @@ mod nats_client_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        AgentConnectionListener, agent_connection, broker_error_info, status_error,
-        validate_nix_cache_fingerprint, validate_nix_cache_key_id,
+        AgentConnection, AgentConnectionDomain, AgentConnectionInventory, AgentConnectionListener,
+        AgentRewireDiagnostic, AgentSystemdIdentity, agent_connection, agent_connection_inventory,
+        broker_error_info, status_error, validate_nix_cache_fingerprint, validate_nix_cache_key_id,
     };
-    use basil_proto::broker::v1::{BrokerErrorInfo, ConnectionInfo, ConnectionListenerType};
+    use basil_proto::broker::v1::{
+        BrokerErrorInfo, ConnectionDomain, ConnectionInfo, ConnectionListenerType,
+        ConnectionSystemdIdentity, ListConnectionsResponse, RewireDiagnostic,
+    };
     use prost::Message;
     use tonic::Code;
 
@@ -2385,6 +2417,63 @@ mod tests {
             ..ConnectionInfo::default()
         });
         assert_eq!(connection.listener_type, AgentConnectionListener::Courier);
+    }
+
+    #[test]
+    fn connection_inventory_maps_connections_and_rewire_diagnostics() {
+        let inventory = agent_connection_inventory(ListConnectionsResponse {
+            connections: vec![ConnectionInfo {
+                id: 11,
+                listener_name: "host".to_string(),
+                listener_type: ConnectionListenerType::Host.into(),
+                pid: Some(100),
+                uid: Some(1000),
+                gid: Some(1001),
+                domain: ConnectionDomain::SystemdUnit.into(),
+                subject: "svc.app".to_string(),
+                systemd: Some(ConnectionSystemdIdentity {
+                    unit: "app.service".to_string(),
+                    manager_uid: Some(1000),
+                }),
+                cancellation_requested: true,
+                active_streams: 2,
+            }],
+            rewire_required: vec![RewireDiagnostic {
+                listener: "aux".to_string(),
+                previous_path: "/run/basil/aux.sock".to_string(),
+                new_path: "/run/basil/aux2.sock".to_string(),
+                applied_generation: 3,
+                recorded_at_unix: 1_700_000_000,
+            }],
+        });
+        assert_eq!(
+            inventory,
+            AgentConnectionInventory {
+                connections: vec![AgentConnection {
+                    id: 11,
+                    listener_name: "host".to_string(),
+                    listener_type: AgentConnectionListener::Host,
+                    pid: Some(100),
+                    uid: Some(1000),
+                    gid: Some(1001),
+                    domain: AgentConnectionDomain::SystemdUnit,
+                    subject: "svc.app".to_string(),
+                    systemd: Some(AgentSystemdIdentity {
+                        unit: "app.service".to_string(),
+                        manager_uid: Some(1000),
+                    }),
+                    cancellation_requested: true,
+                    active_streams: 2,
+                }],
+                rewire_required: vec![AgentRewireDiagnostic {
+                    listener: "aux".to_string(),
+                    previous_path: "/run/basil/aux.sock".to_string(),
+                    new_path: "/run/basil/aux2.sock".to_string(),
+                    applied_generation: 3,
+                    recorded_at_unix: 1_700_000_000,
+                }],
+            }
+        );
     }
 
     #[test]

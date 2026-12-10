@@ -103,8 +103,10 @@ pub enum Op {
     /// Read the bounded accepted-connection inventory.
     ///
     /// This broker-wide admin op exposes peer and attested workload metadata.
-    /// Wildcard grants never imply it; grant it explicitly over
-    /// `broker.connections`.
+    /// It also reads the named listener rewire diagnostics, which include the
+    /// operator-authored previous and new socket paths of every listener still
+    /// awaiting an external rewire. Wildcard grants never imply it; grant it
+    /// explicitly over `broker.connections`.
     ConnectionStatus,
     /// Deliberately terminate selected accepted connections.
     ///
