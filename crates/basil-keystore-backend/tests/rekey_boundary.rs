@@ -616,11 +616,70 @@ fn advisory_lock_serializes_store_open_and_rekey() {
     let Err(err) = open_store(&dir, OLD_DEK) else {
         panic!("store open must fail while the exclusive rekey lock is held");
     };
-    assert!(err.to_string().contains("rekey"), "got: {err}");
+    assert_live_rekey_refusal(&dir, err);
     drop(lock);
 
     // Both released: store opens again.
     drop(open_store(&dir, OLD_DEK).expect("reopen"));
+}
+
+/// The refusal a live rekey's exclusive lock produces: typed
+/// `RekeyRunning`, naming the full lock path and telling the operator to
+/// wait, with none of the intent-marker / `--resume` text.
+fn assert_live_rekey_refusal(dir: &TestDir, err: StoreError) {
+    let text = err.to_string();
+    let StoreError::RekeyRunning { lock: held } = err else {
+        panic!("expected StoreError::RekeyRunning, got: {text}");
+    };
+    assert_eq!(
+        held,
+        dir.path
+            .join(format!("{DB_NAME}.rekey-lock"))
+            .display()
+            .to_string()
+    );
+    assert!(text.contains(held.as_str()), "got: {text}");
+    assert!(
+        text.contains("wait for `basil keystore rekey` to finish"),
+        "got: {text}"
+    );
+    for forbidden in ["--resume", "intent marker", "rekey in progress"] {
+        assert!(!text.contains(forbidden), "`{forbidden}` in: {text}");
+    }
+}
+
+/// A live rekey that has already written its intent marker still reports
+/// `RekeyRunning` (wait), never the marker refusal (`--resume`): the lock is
+/// checked before the marker. Once the rekey's lock is gone, the leftover
+/// marker reports `RekeyInProgress`.
+#[test]
+fn live_rekey_with_marker_reports_running_not_resume() {
+    let dir = TestDir::new("livemarker");
+    provision(&dir);
+    let lock = RekeyLock::acquire_exclusive(dir.fd.as_fd(), DB_NAME).expect("lock");
+    let staged = stage(&dir, &lock);
+    let marker = marker(&staged);
+    write_intent_marker(dir.fd.as_fd(), DB_NAME, &marker, &lock).expect("write marker");
+
+    let Err(err) = open_store(&dir, OLD_DEK) else {
+        panic!("store open must fail while the exclusive rekey lock is held");
+    };
+    assert_live_rekey_refusal(&dir, err);
+
+    drop(staged);
+    drop(lock);
+    let Err(err) = open_store(&dir, OLD_DEK) else {
+        panic!("store open must be fenced while the marker exists");
+    };
+    let text = err.to_string();
+    assert!(
+        matches!(err, StoreError::RekeyInProgress { .. }),
+        "expected RekeyInProgress, got: {text}"
+    );
+    assert!(
+        text.contains("basil keystore rekey --resume"),
+        "got: {text}"
+    );
 }
 
 /// Crash between marker write (step 2) and the bundle reseal (step 3):

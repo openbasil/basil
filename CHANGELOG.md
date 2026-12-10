@@ -85,6 +85,14 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Breaking changes
 
+- 2026-12-10 - `basil-keystore-backend`: `StoreError` and
+  `KeystoreRekeyError` gain the variant `RekeyRunning { lock }`. An agent
+  started while `basil keystore rekey` is running now refuses with "keystore
+  rekey is running: advisory lock `<path>` is held exclusively; wait for
+  `basil keystore rekey` to finish, then retry". It used to print the
+  intent-marker text that told the operator to run `--resume`.
+  `StoreError::RekeyInProgress` now means only the on-disk intent marker. Code
+  that matches `StoreError` exhaustively needs a new arm.
 - 2026-12-10 - the NixOS module writes policy subjects in the schema-3
   `domain` / `match` form the agent loads; before, it wrote the removed
   `allOf` principal arrays and the agent refused the generated policy.

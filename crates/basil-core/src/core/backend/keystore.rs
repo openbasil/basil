@@ -204,10 +204,13 @@ fn store_error(err: StoreError) -> BackendError {
         StoreError::NotFound(key) => BackendError::KeyNotFound(key),
         StoreError::Backend(summary) => BackendError::Backend(summary),
         StoreError::NonUtf8Value => BackendError::Backend("non-utf8-secret-for-provider".into()),
-        // The rekey store-open fence: keep the full typed rendering so the
-        // operator-facing refusal still names the marker path and the
-        // `basil keystore rekey --resume` recovery command verbatim.
-        fence @ StoreError::RekeyInProgress { .. } => BackendError::Backend(fence.to_string()),
+        // The rekey store-open refusals: keep the full typed rendering so the
+        // operator-facing text stays intact. The marker refusal names the
+        // marker path and `basil keystore rekey --resume`; the live-rekey
+        // refusal names the lock path and says to wait.
+        fence @ (StoreError::RekeyInProgress { .. } | StoreError::RekeyRunning { .. }) => {
+            BackendError::Backend(fence.to_string())
+        }
     }
 }
 
@@ -224,10 +227,12 @@ fn crypto_error(err: &CryptoError) -> BackendError {
     }
 }
 
-/// The typed rekey store-open fence must survive the `store_error` mapping
-/// with its refusal-text contract intact: the operator-facing text names the
+/// The typed rekey store-open refusals must survive the `store_error` mapping
+/// with their text contracts intact: the intent-marker refusal names the
 /// marker path and the `basil keystore rekey --resume` recovery command
-/// verbatim (no live store required: this exercises only the error mapping).
+/// verbatim, and the live-rekey refusal names the lock path and tells the
+/// operator to wait (no live store required: this exercises only the error
+/// mapping).
 #[cfg(test)]
 mod store_error_mapping {
     #![allow(clippy::panic)]
@@ -247,6 +252,26 @@ mod store_error_mapping {
         assert!(
             text.contains("basil keystore rekey --resume"),
             "must name the recovery command verbatim: {text}"
+        );
+    }
+
+    #[test]
+    fn live_rekey_refusal_keeps_the_wait_text() {
+        let lock = "/var/lib/basil/keystore.db.rekey-lock";
+        let mapped = store_error(StoreError::RekeyRunning {
+            lock: lock.to_owned(),
+        });
+        let BackendError::Backend(text) = mapped else {
+            panic!("the live-rekey refusal must map to BackendError::Backend");
+        };
+        assert!(text.contains(lock), "must name the lock path: {text}");
+        assert!(
+            text.contains("wait for `basil keystore rekey` to finish"),
+            "must tell the operator to wait: {text}"
+        );
+        assert!(
+            !text.contains("--resume"),
+            "must not advise --resume: {text}"
         );
     }
 }

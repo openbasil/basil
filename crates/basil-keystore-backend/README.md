@@ -63,13 +63,19 @@ offline, built on db-keystore's descriptor-relative `rekey_at`/`verify_at`
   bundle BLAKE3 hashes, checked epoch pair, and verified copy count. Recovery
   requires an exact authenticated bundle-state match and reads the marker back
   through a validated descriptor; epoch equality alone grants no authority.
-  While it exists, `SecretStore::open` refuses with the typed
+  While the marker of an interrupted rekey exists (and no rekey holds the
+  lock), `SecretStore::open` refuses with the typed
   `StoreError::RekeyInProgress`, naming the marker and the recovery command
   (`basil keystore rekey --resume`) verbatim. The marker is a fence, not the
   commit point — the bundle reseal/epoch advance (owned by `basil-core`) is.
 - **Advisory lock**: `SecretStore::open` holds `<db>.rekey-lock` shared for
   the store's lifetime; a rekey run holds it exclusive (`RekeyLock`), and
-  every destructive primitive requires that witness value. The database
+  every destructive primitive requires that witness value. While a rekey
+  holds the lock, `SecretStore::open` refuses with the typed
+  `StoreError::RekeyRunning`, naming the lock file and telling the operator
+  to wait for the running rekey to finish (never `--resume`). The lock is
+  checked before the marker, so a live rekey that has already written its
+  marker still reports `RekeyRunning`. The database
   directory must remain owner-only and same-EUID processes must honor the
   advisory lock: Linux cannot atomically unlink a name only if it still names
   a previously checked inode, and an uncooperative same-EUID process can
@@ -97,7 +103,9 @@ This runbook is for operators who rotate the db-keystore DEK with
 `basil keystore rekey --resume`. The command runs offline, so stop the agent
 first: while the agent holds the store's shared lock, the command refuses with
 "keystore is in use (advisory lock `<db>.rekey-lock` is held); stop the agent
-first".
+first". An agent started while the command is running refuses with "keystore
+rekey is running ... wait for `basil keystore rekey` to finish, then retry";
+wait, do not run `--resume` and do not remove the lock file.
 
 ### 1. Before the run: prepare the replacement DEK on tmpfs
 

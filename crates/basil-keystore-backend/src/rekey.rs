@@ -204,7 +204,9 @@ pub enum KeystoreRekeyError {
          rerunning `basil keystore rekey`"
     )]
     StagingExists,
-    /// An intent marker already exists; recovery must run first.
+    /// An on-disk intent marker from an interrupted rekey already exists;
+    /// recovery must run first. A live rekey's exclusive lock is
+    /// [`Self::RekeyRunning`], not this variant.
     #[error(
         "keystore rekey in progress: intent marker `{marker}` is present; run \
          `basil keystore rekey --resume` to complete recovery"
@@ -278,6 +280,19 @@ pub enum KeystoreRekeyError {
     AgentLive {
         /// Path (or database-directory-relative name) of the lock file.
         path: String,
+    },
+    /// A live rekey holds the exclusive advisory lock, so the store cannot be
+    /// opened. Produced only on the broker store-open path. The kernel
+    /// releases the lock when the rekey process exits, so this never
+    /// describes a crashed rekey (that is [`Self::RekeyInProgress`]): the
+    /// remedy is to wait for the running rekey, never `--resume`.
+    #[error(
+        "keystore rekey is running: advisory lock `{lock}` is held exclusively; wait for \
+         `basil keystore rekey` to finish, then retry"
+    )]
+    RekeyRunning {
+        /// Path (or database-directory-relative name) of the lock file.
+        lock: String,
     },
     /// The new-DEK file is readable by group or world, or is not a regular
     /// owned file.
@@ -677,6 +692,13 @@ impl RekeyLock {
 
 /// Acquire the store-lifetime **shared** advisory lock (broker open path).
 /// Returns the lock-holding descriptor; dropping it releases the lock.
+///
+/// # Errors
+///
+/// [`KeystoreRekeyError::RekeyRunning`] (naming the database-directory-relative
+/// lock file) when a live rekey holds the lock exclusively;
+/// [`KeystoreRekeyError::Backend`] (or an entry-validation error) on
+/// filesystem failure.
 fn acquire_shared_lock(
     db_dir: BorrowedFd<'_>,
     db_name: &str,
@@ -685,8 +707,8 @@ fn acquire_shared_lock(
     let fd = open_lock_file(db_dir, db_name)?;
     rustix::fs::flock(&fd, FlockOperation::NonBlockingLockShared).map_err(|errno| {
         if errno == Errno::WOULDBLOCK {
-            KeystoreRekeyError::RekeyInProgress {
-                marker: lock_name(db_name),
+            KeystoreRekeyError::RekeyRunning {
+                lock: lock_name(db_name),
             }
         } else {
             fs_err("lock rekey lock file (shared)", errno)
@@ -910,9 +932,20 @@ fn open_or_create_database_directory_with(
     Ok(directory)
 }
 
+/// Display path of a file beside the database (`<parent>/<name>`), for refusal text.
+fn sibling_display(parent: Option<&Path>, name: &str) -> String {
+    parent
+        .unwrap_or_else(|| Path::new("."))
+        .join(name)
+        .display()
+        .to_string()
+}
+
 /// Broker store-open fence (crate-internal): take the shared lock, then
-/// refuse to open while an intent marker exists. Returns the lock-holding
-/// descriptor to keep for the store's lifetime.
+/// refuse to open while an intent marker exists. A live rekey's exclusive
+/// lock refuses with [`KeystoreRekeyError::RekeyRunning`], the intent marker
+/// with [`KeystoreRekeyError::RekeyInProgress`]; both name full paths.
+/// Returns the lock-holding descriptor to keep for the store's lifetime.
 fn guard_store_open_with(
     db_path: &Path,
     sync: &impl DatabaseDirectorySync,
@@ -937,14 +970,18 @@ fn guard_store_open_with(
     // Lock first, then check the marker: a live rekey holds the exclusive
     // lock (so the shared attempt fails), and a crashed rekey leaves the
     // marker (caught below with no writer racing us while we hold the
-    // shared lock).
-    let lock = acquire_shared_lock(db_dir.as_fd(), db_name)?;
+    // shared lock). A live rekey that has already written its marker
+    // therefore reports `RekeyRunning` (wait), never `RekeyInProgress`
+    // (`--resume`).
+    let lock = acquire_shared_lock(db_dir.as_fd(), db_name).map_err(|err| match err {
+        KeystoreRekeyError::RekeyRunning { lock } => KeystoreRekeyError::RekeyRunning {
+            lock: sibling_display(parent, &lock),
+        },
+        other => other,
+    })?;
     if marker_present(db_dir.as_fd(), db_name)? {
-        let marker_path = parent
-            .unwrap_or_else(|| Path::new("."))
-            .join(marker_name(db_name));
         return Err(KeystoreRekeyError::RekeyInProgress {
-            marker: marker_path.display().to_string(),
+            marker: sibling_display(parent, &marker_name(db_name)),
         });
     }
     Ok(lock)

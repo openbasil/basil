@@ -96,19 +96,30 @@ pub enum StoreError {
     /// The backend cannot store non-UTF-8 bytes.
     #[error("backend requires UTF-8 values")]
     NonUtf8Value,
-    /// A keystore rekey owns the store: the open was refused by the rekey
-    /// fence (an on-disk intent marker from a crashed rekey, or a live
-    /// rekey's exclusive advisory lock — `marker` then names the lock file).
-    /// Produced only by the `db-keystore` arm on Linux; the refusal text
-    /// names the marker path and the recovery command verbatim.
+    /// An interrupted keystore rekey owns the store: an on-disk intent
+    /// marker from an interrupted rekey fences the store. Produced only by
+    /// the `db-keystore` arm on Linux; the refusal text names the marker path
+    /// and the recovery command verbatim. A live rekey is
+    /// [`StoreError::RekeyRunning`] instead.
     #[error(
         "keystore rekey in progress: intent marker `{marker}` is present; run \
          `basil keystore rekey --resume` to complete recovery"
     )]
     RekeyInProgress {
-        /// Path (or database-directory-relative name) of the fencing
-        /// marker/lock file.
+        /// Path of the intent-marker file.
         marker: String,
+    },
+    /// A live `basil keystore rekey` holds the exclusive advisory lock, so
+    /// the store cannot be opened. Produced only by the `db-keystore` arm on
+    /// Linux. The remedy is to wait for the running rekey to finish and
+    /// retry, not `--resume`; the refusal text names the lock path.
+    #[error(
+        "keystore rekey is running: advisory lock `{lock}` is held exclusively; wait for \
+         `basil keystore rekey` to finish, then retry"
+    )]
+    RekeyRunning {
+        /// Path of the advisory lock file.
+        lock: String,
     },
 }
 
@@ -148,6 +159,10 @@ impl SecretStore {
     /// # Errors
     ///
     /// Returns [`StoreError::Backend`] if the configured backend cannot be opened.
+    /// On Linux the `db-keystore` arm refuses with
+    /// [`StoreError::RekeyInProgress`] while an interrupted rekey's intent
+    /// marker exists, and with [`StoreError::RekeyRunning`] while a live
+    /// `basil keystore rekey` holds the exclusive advisory lock.
     #[cfg_attr(
         not(any(feature = "db-keystore", feature = "onepassword")),
         allow(clippy::missing_const_for_fn, clippy::needless_pass_by_value)
@@ -163,8 +178,9 @@ impl SecretStore {
                 // Rekey fence + shared advisory lock (Linux): refuse to open
                 // while a rekey intent marker exists or a rekey holds the
                 // exclusive lock; otherwise hold the lock shared for the
-                // store's lifetime. Fail-closed and typed: the fence itself
-                // surfaces as [`StoreError::RekeyInProgress`], every other
+                // store's lifetime. Fail-closed and typed: the marker fence
+                // surfaces as [`StoreError::RekeyInProgress`], a live rekey's
+                // exclusive lock as [`StoreError::RekeyRunning`], every other
                 // guard failure as [`StoreError::Backend`].
                 #[cfg(target_os = "linux")]
                 let rekey_lock =
@@ -329,15 +345,20 @@ impl SecretStore {
 }
 
 /// Map a [`crate::rekey::guard_store_open`] refusal into the store's typed
-/// error. The rekey fence keeps its dedicated variant (preserving the
-/// refusal-text contract: the marker path and `basil keystore rekey --resume`
-/// verbatim); every other guard failure stays a fail-closed
+/// error. The two rekey refusals keep their dedicated variants: the intent
+/// marker fence is [`StoreError::RekeyInProgress`] (the marker path and
+/// `basil keystore rekey --resume` verbatim) and a live rekey's exclusive
+/// lock is [`StoreError::RekeyRunning`] (the lock path and the instruction to
+/// wait); every other guard failure stays a fail-closed
 /// [`StoreError::Backend`] with the guard's secret-free rendering.
 #[cfg(all(feature = "db-keystore", target_os = "linux"))]
 fn store_open_fence_error(err: crate::rekey::KeystoreRekeyError) -> StoreError {
     match err {
         crate::rekey::KeystoreRekeyError::RekeyInProgress { marker } => {
             StoreError::RekeyInProgress { marker }
+        }
+        crate::rekey::KeystoreRekeyError::RekeyRunning { lock } => {
+            StoreError::RekeyRunning { lock }
         }
         other => StoreError::Backend(other.to_string()),
     }
@@ -619,6 +640,80 @@ mod tests {
         );
 
         remove_temp_store(&path);
+    }
+
+    /// A live rekey's exclusive advisory lock surfaces as the dedicated
+    /// `RekeyRunning` variant naming the full lock path and telling the
+    /// operator to wait, never the marker/`--resume` text.
+    #[cfg(all(feature = "db-keystore", target_os = "linux"))]
+    #[test]
+    fn store_open_under_live_rekey_is_typed_rekey_running() {
+        use std::os::fd::AsFd as _;
+        use zero_secrets::SecretArray;
+
+        let path = unique_temp_path("fence-live", "db");
+        let open = || {
+            super::SecretStore::open(super::StoreConfig::DbKeystore {
+                path: path.clone(),
+                cipher: "aegis256".to_string(),
+                dek: SecretArray::new([0x11u8; 32]),
+            })
+        };
+        drop(open().expect("provision the store"));
+
+        let parent = path.parent().expect("parent directory");
+        let dir = std::fs::File::open(parent).expect("open database directory");
+        // Another test in this binary forks a child; between its `fork` and
+        // `exec` the child shares every lock descriptor of this process, so
+        // a just-released lock can look held for a moment. Retry briefly.
+        let rekey_lock = retry_briefly(|| {
+            crate::rekey::RekeyLock::acquire_exclusive(dir.as_fd(), "keystore.db").ok()
+        })
+        .expect("take the exclusive rekey lock");
+
+        let Err(err) = open() else {
+            panic!("the open must be refused while a rekey holds the lock");
+        };
+        let text = err.to_string();
+        let super::StoreError::RekeyRunning { lock } = err else {
+            panic!("expected RekeyRunning, got: {text}");
+        };
+        let expected = {
+            let mut name = path.as_os_str().to_os_string();
+            name.push(crate::rekey::LOCK_SUFFIX);
+            std::path::PathBuf::from(name).display().to_string()
+        };
+        assert_eq!(lock, expected);
+        assert!(text.contains(lock.as_str()), "got: {text}");
+        assert!(
+            text.contains("wait for `basil keystore rekey` to finish"),
+            "got: {text}"
+        );
+        for forbidden in ["--resume", "intent marker", "rekey in progress"] {
+            assert!(!text.contains(forbidden), "`{forbidden}` in: {text}");
+        }
+        assert_eq!(
+            text,
+            crate::rekey::KeystoreRekeyError::RekeyRunning { lock }.to_string()
+        );
+
+        drop(rekey_lock);
+        drop(
+            retry_briefly(|| open().ok()).expect("the store opens once the rekey lock is released"),
+        );
+        remove_temp_store(&path);
+    }
+
+    /// Run `attempt` until it yields a value, for at most about two seconds.
+    #[cfg(all(feature = "db-keystore", target_os = "linux"))]
+    fn retry_briefly<T>(mut attempt: impl FnMut() -> Option<T>) -> Option<T> {
+        for _ in 0..400 {
+            if let Some(value) = attempt() {
+                return Some(value);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        None
     }
 
     /// A unique, absolute temp path so parallel tests never share a store file.
