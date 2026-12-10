@@ -1425,15 +1425,19 @@ impl BrokerGrpc {
     ///
     /// Classifies the presented key ID under one cache lock (fresh hit,
     /// positive-TTL expiry needing revalidation, or unknown key ID), then
-    /// performs at most one bounded fetch per cooldown window; any admitted
-    /// refresh attempt is recorded before the fetch so a failed fetch still
-    /// consumes it. Past `max_age`, a cached key ID serves the stale set only
+    /// performs at most one bounded fetch per gate window: `refresh_cooldown`
+    /// for revalidation and for an unknown key ID when no key set is
+    /// servable, and the longer `unknown_kid_refresh_interval` for an unknown
+    /// key ID while a key set is servable, so fabricated key IDs cannot drive
+    /// provider fetches faster than that interval; any admitted refresh
+    /// attempt is recorded before the fetch so a failed fetch still consumes
+    /// it. Past `max_age`, a cached key ID serves the stale set only
     /// within `stale_if_error`, after which the rule fails closed until a
     /// fetch succeeds — so a provider-side key rotation (its only revocation
     /// mechanism) takes effect boundedly instead of persisting for the
     /// generation lifetime. `Ok(None)` means this rule cannot serve the key
     /// ID right now: no generation cache entry (never fetches, fails closed),
-    /// cooldown-gated, fetch failed, or staleness bound exceeded.
+    /// refresh-gated, fetch failed, or staleness bound exceeded.
     async fn resolve_rule_jwks(
         &self,
         generation: &std::sync::Arc<crate::state::Generation>,
@@ -1505,24 +1509,47 @@ impl BrokerGrpc {
                 }
             };
             if let Ok(claims) = verified {
-                return Ok(crate::core::ci_federation::VerifiedProviderEvidence {
-                    provider: rule.provider.kind(),
-                    issuer: rule.provider.issuer().to_string(),
-                    rule_id: rule.id.clone(),
-                    subject: rule.subject.clone(),
-                    broker_audience: rule.audience.clone(),
-                    operation_profiles: rule.operation_profiles.clone(),
-                    artifact_sign_key_ids: rule.artifact_sign_key_ids.clone(),
-                    max_operations_per_run: rule.max_operations_per_run,
-                    run_bucket_retention_secs: rule
-                        .max_token_age_secs
-                        .saturating_add(rule.clock_skew_secs),
-                    claims,
-                });
+                return selected_provider_evidence(catalog, rule, claims);
             }
         }
         Err(unauthorized_invocation())
     }
+}
+
+/// Bind verified provider claims to exactly one catalog rule.
+///
+/// `verified_by` is the rule whose JWKS, issuer and claim checks accepted the
+/// token. The typed catalog selection ([`ProviderCatalog::select_verified`])
+/// must name exactly that rule; no match, an ambiguous match, or a different
+/// rule is denied with the uniform unauthorized status (no oracle), so the
+/// "selects exactly one federation rule" contract holds at runtime and not
+/// only at catalog load. The evidence carries the selected rule's authority.
+///
+/// [`ProviderCatalog::select_verified`]: crate::core::ci_federation::ProviderCatalog::select_verified
+fn selected_provider_evidence(
+    catalog: &crate::core::ci_federation::ProviderCatalog,
+    verified_by: &crate::core::ci_federation::ProviderRule,
+    claims: crate::core::ci_federation::ProviderClaimEvidence,
+) -> Result<crate::core::ci_federation::VerifiedProviderEvidence, Status> {
+    let selected = catalog
+        .select_verified(&claims)
+        .map_err(|_| unauthorized_invocation())?;
+    let rule = selected.rule;
+    if rule.id != verified_by.id {
+        return Err(unauthorized_invocation());
+    }
+    Ok(crate::core::ci_federation::VerifiedProviderEvidence {
+        provider: rule.provider.kind(),
+        issuer: rule.provider.issuer().to_string(),
+        rule_id: rule.id.clone(),
+        subject: rule.subject.clone(),
+        broker_audience: rule.audience.clone(),
+        operation_profiles: rule.operation_profiles.clone(),
+        artifact_sign_key_ids: rule.artifact_sign_key_ids.clone(),
+        max_operations_per_run: rule.max_operations_per_run,
+        run_bucket_retention_secs: rule.max_token_age_secs.saturating_add(rule.clock_skew_secs),
+        claims,
+    })
 }
 
 fn validate_provider_envelope_authority(
@@ -1576,8 +1603,10 @@ fn validate_provider_envelope_authority(
 /// Generic over the fetch so the wiring is testable with a stub: `fetch` is
 /// invoked only after the cache decision admits a refresh (fresh hits never
 /// fetch, a missing generation cache entry never fetches and fails closed,
-/// and the cooldown gate records the attempt before the fetch so a failed
-/// fetch still consumes it). Production supplies the bounded HTTPS
+/// an unknown key ID refetches at most once per
+/// `unknown_kid_refresh_interval` while a key set is servable, and the refresh
+/// gate records the attempt before the fetch so a failed fetch still consumes
+/// it). Production supplies the bounded HTTPS
 /// discovery + JWKS fetch.
 async fn resolve_rule_jwks_via<F, Fut>(
     generation: &std::sync::Arc<crate::state::Generation>,
@@ -3488,6 +3517,161 @@ mod tests {
         .expect("reinstalled set serves fresh");
         assert!(fresh_again.key("kid-a").is_some());
         assert_eq!(calls.get(), 5, "reinstalled set must serve without a fetch");
+    }
+
+    /// Fabricated key IDs against a rule whose cache holds a servable key set
+    /// cause at most one provider fetch per `unknown_kid_refresh_interval`
+    /// (60 s by default), while a known key ID keeps serving fresh and a key
+    /// the provider publishes later is accepted once the interval passes.
+    #[tokio::test]
+    async fn resolve_rule_jwks_bounds_fabricated_kid_fetches_to_one_per_interval() {
+        use std::cell::{Cell, RefCell};
+        use std::collections::VecDeque;
+        use std::time::{Duration, UNIX_EPOCH};
+
+        use crate::core::ci_federation::{FederationError, GenerationJwks};
+
+        let generation = federation_generation(1);
+        let calls = Cell::new(0_u32);
+        let script: RefCell<VecDeque<Result<GenerationJwks, FederationError>>> =
+            RefCell::new(VecDeque::new());
+        let mut fetch = || {
+            calls.set(calls.get() + 1);
+            std::future::ready(
+                script
+                    .borrow_mut()
+                    .pop_front()
+                    .unwrap_or(Err(FederationError::FetchRejected)),
+            )
+        };
+        let t0 = UNIX_EPOCH + Duration::from_secs(1_000_000);
+
+        script.borrow_mut().push_back(Ok(parsed_jwks(1, "kid-a")));
+        let installed = resolve_rule_jwks_via(&generation, "release", "kid-a", t0, &mut fetch)
+            .await
+            .expect("no envelope error")
+            .expect("first unknown-kid fetch installs and serves");
+        assert!(installed.key("kid-a").is_some());
+        assert_eq!(calls.get(), 1);
+
+        for second in 1..60_u64 {
+            let fabricated = format!("fabricated-{second}");
+            let probe = resolve_rule_jwks_via(
+                &generation,
+                "release",
+                &fabricated,
+                t0 + Duration::from_secs(second),
+                &mut fetch,
+            )
+            .await
+            .expect("no envelope error");
+            assert!(
+                probe.is_none(),
+                "fabricated kid at +{second}s must not serve"
+            );
+            assert_eq!(
+                calls.get(),
+                1,
+                "fabricated kid at +{second}s must not fetch while a set is servable"
+            );
+        }
+
+        let known = resolve_rule_jwks_via(
+            &generation,
+            "release",
+            "kid-a",
+            t0 + Duration::from_secs(59),
+            &mut fetch,
+        )
+        .await
+        .expect("no envelope error")
+        .expect("known kid serves fresh");
+        assert!(known.key("kid-a").is_some());
+        assert_eq!(calls.get(), 1, "fresh known kid must not fetch");
+
+        script.borrow_mut().push_back(Ok(parsed_jwks(1, "kid-b")));
+        let rotated = resolve_rule_jwks_via(
+            &generation,
+            "release",
+            "kid-b",
+            t0 + Duration::from_secs(60),
+            &mut fetch,
+        )
+        .await
+        .expect("no envelope error")
+        .expect("newly published kid is fetched once the interval passes");
+        assert!(rotated.key("kid-b").is_some());
+        assert_eq!(calls.get(), 2);
+
+        let after = resolve_rule_jwks_via(
+            &generation,
+            "release",
+            "fabricated-after",
+            t0 + Duration::from_secs(61),
+            &mut fetch,
+        )
+        .await
+        .expect("no envelope error");
+        assert!(after.is_none());
+        assert_eq!(calls.get(), 2, "the next fabricated kid must not fetch");
+    }
+
+    fn push_evidence(event: &str) -> crate::core::ci_federation::ProviderClaimEvidence {
+        crate::core::ci_federation::ProviderClaimEvidence::GithubActions(
+            crate::core::ci_federation::GithubEvidence {
+                repository_id: 42,
+                repository_owner_id: 7,
+                repository: "openbasil/basil".to_string(),
+                actor_id: None,
+                workflow_ref: "openbasil/basil/.github/workflows/release.yml@refs/heads/main"
+                    .to_string(),
+                workflow_sha: "a".repeat(40),
+                ref_name: "refs/heads/main".to_string(),
+                event_name: event.to_string(),
+                runner_environment: "github-hosted".to_string(),
+                environment: None,
+                run_id: 11,
+                run_attempt: 1,
+                jti_digest: [1; 32],
+                token_digest: [2; 32],
+            },
+        )
+    }
+
+    /// The serving path binds verified claims to exactly the rule the typed
+    /// catalog selection names, and denies with the uniform unauthorized
+    /// status when the verifying rule differs or no rule matches.
+    #[test]
+    fn provider_selection_binds_verified_claims_to_exactly_one_rule() {
+        use crate::core::ci_federation::{ProviderCatalog, ProviderConfig};
+
+        let release = federation_rule("release");
+        let mut dispatch = federation_rule("dispatch");
+        dispatch.subject = "ci/dispatch".to_string();
+        if let ProviderConfig::GithubActions(github) = &mut dispatch.provider {
+            github.events = vec!["workflow_dispatch".to_string()];
+        }
+        let catalog = ProviderCatalog::new(vec![release.clone(), dispatch.clone()])
+            .expect("non-overlapping rules load");
+
+        let evidence = selected_provider_evidence(&catalog, &release, push_evidence("push"))
+            .expect("push evidence selects the verifying rule");
+        assert_eq!(evidence.rule_id, "release");
+        assert_eq!(evidence.subject, release.subject);
+        assert_eq!(evidence.broker_audience, release.audience);
+        assert_eq!(
+            evidence.artifact_sign_key_ids,
+            release.artifact_sign_key_ids
+        );
+        assert_eq!(evidence.claims, push_evidence("push"));
+
+        let mismatch = selected_provider_evidence(&catalog, &dispatch, push_evidence("push"))
+            .expect_err("selection naming another rule is denied");
+        assert_eq!(mismatch.code(), Code::PermissionDenied);
+
+        let unmatched = selected_provider_evidence(&catalog, &release, push_evidence("schedule"))
+            .expect_err("evidence matching no rule is denied");
+        assert_eq!(unmatched.code(), Code::PermissionDenied);
     }
 
     #[tokio::test]

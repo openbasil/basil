@@ -73,8 +73,16 @@ pub enum RedirectPolicy {
 pub struct JwksCachePolicy {
     /// Maximum response body size for either discovery or JWKS.
     pub max_body_bytes: usize,
-    /// Minimum interval between refresh attempts for an unknown key ID.
+    /// Minimum interval between refresh attempts for revalidation, and for an
+    /// unknown key ID when no key set is servable.
     pub refresh_cooldown: Duration,
+    /// Minimum interval between refresh attempts triggered by an unknown key
+    /// ID while the cache holds a servable key set. A recently fetched set
+    /// that lacks the key ID is authoritative, so fabricated key IDs cannot
+    /// drive provider fetches faster than this. A key the provider starts
+    /// signing with less than this interval after Basil's last fetch is
+    /// rejected until the interval passes.
+    pub unknown_kid_refresh_interval: Duration,
     /// Positive freshness window: maximum age of a fetched key set before a
     /// cached (known) key ID must revalidate against the provider. Rotating a
     /// key out of the provider JWKS is the provider's only revocation
@@ -92,6 +100,8 @@ impl Default for JwksCachePolicy {
         Self {
             max_body_bytes: MAX_JWKS_BODY_BYTES,
             refresh_cooldown: Duration::from_secs(1),
+            // One minute (`Duration::from_mins` needs 1.91; MSRV is 1.88).
+            unknown_kid_refresh_interval: Duration::from_secs(60),
             // Five minutes (`Duration::from_mins` needs 1.91; MSRV is 1.88).
             max_age: Duration::from_secs(300),
             stale_if_error: Duration::from_secs(30),
@@ -857,6 +867,45 @@ impl ProviderCatalog {
         exactly_one(matches)
     }
 
+    /// Select exactly one rule from verified provider claims.
+    ///
+    /// Builds the provider's typed selection from the claims and delegates to
+    /// [`Self::select_github`] or [`Self::select_forgejo`]. The serving path
+    /// calls this after a rule verified the token and denies unless the
+    /// selected rule is the one that verified it, so "exactly one rule"
+    /// holds at runtime and not only at catalog load.
+    pub fn select_verified(
+        &self,
+        claims: &ProviderClaimEvidence,
+    ) -> Result<SelectedProvider<'_>, FederationError> {
+        match claims {
+            ProviderClaimEvidence::GithubActions(evidence) => {
+                self.select_github(&GithubSelection {
+                    repository_id: evidence.repository_id,
+                    repository_owner_id: evidence.repository_owner_id,
+                    workflow_ref: &evidence.workflow_ref,
+                    workflow_sha: &evidence.workflow_sha,
+                    ref_name: &evidence.ref_name,
+                    event_name: &evidence.event_name,
+                    runner_environment: &evidence.runner_environment,
+                    environment: evidence.environment.as_deref(),
+                })
+            }
+            ProviderClaimEvidence::ForgejoActions(evidence) => {
+                self.select_forgejo(&ForgejoSelection {
+                    repository_id: evidence.repository_id,
+                    repository_owner_id: evidence.repository_owner_id,
+                    workflow_ref: &evidence.workflow_ref,
+                    ref_name: &evidence.ref_name,
+                    ref_type: &evidence.ref_type,
+                    sha: &evidence.sha,
+                    run_id: evidence.run_id,
+                    run_attempt: evidence.run_attempt,
+                })
+            }
+        }
+    }
+
     /// Select exactly one Forgejo rule from already typed and verified evidence.
     pub fn select_forgejo(
         &self,
@@ -1496,7 +1545,9 @@ pub enum ServeDecision {
     },
     /// The key ID is not in the cached set (or the cache is empty).
     UnknownKid {
-        /// Whether the cooldown admitted (and recorded) a refresh attempt.
+        /// Whether the unknown-kid gate admitted (and recorded) a refresh
+        /// attempt: `unknown_kid_refresh_interval` while a key set is
+        /// servable, otherwise `refresh_cooldown`.
         refresh_allowed: bool,
     },
 }
@@ -1549,26 +1600,59 @@ impl GenerationJwksCache {
     }
 
     /// Decide whether an unknown key ID is allowed to trigger a fetch.
+    ///
+    /// While the cache holds a servable key set (within `max_age +
+    /// stale_if_error` of the last successful fetch), a set that lacks the key
+    /// ID is authoritative: a refetch is allowed only once at least
+    /// `unknown_kid_refresh_interval` (never less than `refresh_cooldown`) has
+    /// passed since the last refresh attempt of any kind, so fabricated key
+    /// IDs drive at most one provider fetch per interval. When nothing is
+    /// servable (never fetched, or past the stale window), the shorter
+    /// `refresh_cooldown` applies so service recovers quickly.
     #[must_use]
     pub fn should_refresh_on_unknown_kid(&self, now: SystemTime) -> bool {
-        self.last_refresh_attempt.is_none_or(|attempt| {
-            now.duration_since(attempt)
-                .is_ok_and(|elapsed| elapsed >= self.policy.refresh_cooldown)
-        })
+        let interval = if self.keys_within_stale_window(now) {
+            self.policy
+                .unknown_kid_refresh_interval
+                .max(self.policy.refresh_cooldown)
+        } else {
+            self.policy.refresh_cooldown
+        };
+        self.refresh_due(interval, now)
     }
 
-    /// Gate a refresh performed outside this cache (an async fetch): if the
-    /// cooldown permits a refresh now, record the attempt and return `true`.
+    /// Gate a revalidation refresh performed outside this cache (an async
+    /// fetch): if `refresh_cooldown` has passed since the last refresh
+    /// attempt, record the attempt and return `true`.
     ///
     /// Callers that fetch with their own client must call this before the
-    /// fetch so an unknown key ID causes at most one bounded refresh per
-    /// cooldown window, and a failed fetch still consumes the attempt.
+    /// fetch so revalidation causes at most one bounded refresh per cooldown
+    /// window, and a failed fetch still consumes the attempt. Refreshes for an
+    /// unknown key ID are gated by [`Self::serve_or_revalidate`] instead, under
+    /// the longer bound of [`Self::should_refresh_on_unknown_kid`].
     pub fn try_begin_refresh(&mut self, now: SystemTime) -> bool {
+        if !self.refresh_due(self.policy.refresh_cooldown, now) {
+            return false;
+        }
+        self.last_refresh_attempt = Some(now);
+        true
+    }
+
+    /// Record and admit an unknown-kid refresh attempt when
+    /// [`Self::should_refresh_on_unknown_kid`] allows one.
+    fn try_begin_unknown_kid_refresh(&mut self, now: SystemTime) -> bool {
         if !self.should_refresh_on_unknown_kid(now) {
             return false;
         }
         self.last_refresh_attempt = Some(now);
         true
+    }
+
+    fn refresh_due(&self, min_interval: Duration, now: SystemTime) -> bool {
+        self.last_refresh_attempt.is_none_or(|attempt| {
+            now.duration_since(attempt)
+                .is_ok_and(|elapsed| elapsed >= min_interval)
+        })
     }
 
     /// Refresh discovery and JWKS, retaining boundedly stale keys on outage.
@@ -1635,8 +1719,11 @@ impl GenerationJwksCache {
     /// within `max_age + stale_if_error` of the last successful fetch — so a
     /// key the provider rotates out of its JWKS stops verifying within a
     /// bounded interval instead of persisting for the generation lifetime.
-    /// Any admitted refresh attempt is recorded here, before the fetch, so a
-    /// failed fetch still consumes the attempt.
+    /// An unknown key ID may refetch only under the bound of
+    /// [`Self::should_refresh_on_unknown_kid`]: at most once per
+    /// `unknown_kid_refresh_interval` while a key set is servable, otherwise
+    /// once per `refresh_cooldown`. Any admitted refresh attempt is recorded
+    /// here, before the fetch, so a failed fetch still consumes the attempt.
     pub fn serve_or_revalidate(&mut self, kid: &str, now: SystemTime) -> ServeDecision {
         match self.cached_keys() {
             Some(keys) if keys.key(kid).is_some() => {
@@ -1651,7 +1738,7 @@ impl GenerationJwksCache {
                 }
             }
             _ => ServeDecision::UnknownKid {
-                refresh_allowed: self.try_begin_refresh(now),
+                refresh_allowed: self.try_begin_unknown_kid_refresh(now),
             },
         }
     }
@@ -3251,6 +3338,161 @@ mod tests {
             ServeDecision::UnknownKid {
                 refresh_allowed: false
             }
+        ));
+    }
+
+    #[test]
+    fn unknown_kid_refetch_waits_for_the_interval_while_keys_are_servable() {
+        let rule = cache_rule();
+        let mut cache = GenerationJwksCache::new(1, &rule, JwksCachePolicy::default()).unwrap();
+        let start = UNIX_EPOCH + Duration::from_secs(1000);
+        assert!(matches!(
+            cache.serve_or_revalidate("kid", start),
+            ServeDecision::UnknownKid {
+                refresh_allowed: true
+            }
+        ));
+        let parsed = GenerationJwks::parse(1, &jwks("kid").body).expect("valid JWKS");
+        cache.install(parsed, start);
+
+        for second in 1..60_u64 {
+            let now = start + Duration::from_secs(second);
+            let fabricated = format!("fabricated-{second}");
+            assert!(
+                matches!(
+                    cache.serve_or_revalidate(&fabricated, now),
+                    ServeDecision::UnknownKid {
+                        refresh_allowed: false
+                    }
+                ),
+                "fabricated kid at +{second}s must not refetch"
+            );
+            assert!(matches!(
+                cache.serve_or_revalidate("kid", now),
+                ServeDecision::Fresh(_)
+            ));
+        }
+        assert!(matches!(
+            cache.serve_or_revalidate("fabricated-60", start + Duration::from_secs(60)),
+            ServeDecision::UnknownKid {
+                refresh_allowed: true
+            }
+        ));
+        assert!(matches!(
+            cache.serve_or_revalidate("fabricated-61", start + Duration::from_secs(61)),
+            ServeDecision::UnknownKid {
+                refresh_allowed: false
+            }
+        ));
+    }
+
+    #[test]
+    fn unknown_kid_retries_at_the_cooldown_when_no_key_set_is_servable() {
+        let rule = cache_rule();
+        let start = UNIX_EPOCH + Duration::from_secs(1000);
+        let unknown = |cache: &mut GenerationJwksCache, now: SystemTime| match cache
+            .serve_or_revalidate("unknown", now)
+        {
+            ServeDecision::UnknownKid { refresh_allowed } => refresh_allowed,
+            other => panic!("expected unknown kid, got {other:?}"),
+        };
+
+        // Empty cache: nothing is servable, so the 1 s cooldown applies.
+        let mut empty = GenerationJwksCache::new(1, &rule, JwksCachePolicy::default()).unwrap();
+        assert!(unknown(&mut empty, start));
+        assert!(!unknown(&mut empty, start));
+        assert!(unknown(&mut empty, start + Duration::from_secs(1)));
+
+        // A set past max_age + stale_if_error (300 s + 30 s) is not servable.
+        let mut expired = GenerationJwksCache::new(1, &rule, JwksCachePolicy::default()).unwrap();
+        let parsed = GenerationJwks::parse(1, &jwks("kid").body).expect("valid JWKS");
+        expired.install(parsed, start);
+        let past = start + Duration::from_secs(331);
+        assert!(unknown(&mut expired, past));
+        assert!(unknown(&mut expired, past + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn select_verified_selects_one_rule_and_denies_ambiguity() {
+        let catalog = ProviderCatalog::with_experimental_providers(
+            vec![
+                github_rule("release", &["refs/heads/main"], &["push"]),
+                forgejo_rule("nightly", 1),
+            ],
+            &[ProviderKind::ForgejoActions],
+        )
+        .expect("mixed catalog loads");
+        let github = GithubEvidence {
+            repository_id: 42,
+            repository_owner_id: 7,
+            repository: "openbasil/basil".to_string(),
+            actor_id: None,
+            workflow_ref: "openbasil/basil/.github/workflows/release.yml@refs/heads/main"
+                .to_string(),
+            workflow_sha: "a".repeat(40),
+            ref_name: "refs/heads/main".to_string(),
+            event_name: "push".to_string(),
+            runner_environment: "github-hosted".to_string(),
+            environment: None,
+            run_id: 5,
+            run_attempt: 1,
+            jti_digest: [1; 32],
+            token_digest: [2; 32],
+        };
+        let forgejo = ForgejoEvidence {
+            repository_id: 11,
+            repository_owner_id: 3,
+            repository: "forge/basil".to_string(),
+            actor_id: None,
+            workflow_ref: "forge/basil/.forgejo/workflows/release.yml@refs/heads/main".to_string(),
+            ref_name: "refs/heads/main".to_string(),
+            ref_type: "branch".to_string(),
+            sha: "b".repeat(40),
+            run_id: 900,
+            run_attempt: 1,
+            event_name: "push".to_string(),
+            jti_digest: [3; 32],
+            token_digest: [4; 32],
+        };
+
+        let selected = catalog
+            .select_verified(&ProviderClaimEvidence::GithubActions(github.clone()))
+            .expect("github evidence selects its rule");
+        assert_eq!(selected.rule.id, "release");
+        let selected = catalog
+            .select_verified(&ProviderClaimEvidence::ForgejoActions(forgejo.clone()))
+            .expect("forgejo evidence selects its rule");
+        assert_eq!(selected.rule.id, "nightly");
+
+        let near_miss = GithubEvidence {
+            workflow_sha: "b".repeat(40),
+            ..github.clone()
+        };
+        assert!(matches!(
+            catalog.select_verified(&ProviderClaimEvidence::GithubActions(near_miss)),
+            Err(FederationError::NoMatchingRule)
+        ));
+        let forgejo_near_miss = ForgejoEvidence {
+            run_attempt: 2,
+            ..forgejo
+        };
+        assert!(matches!(
+            catalog.select_verified(&ProviderClaimEvidence::ForgejoActions(forgejo_near_miss)),
+            Err(FederationError::NoMatchingRule)
+        ));
+
+        // Only reachable by bypassing `ProviderCatalog::new`: two overlapping
+        // rules must be denied as ambiguous, never resolved first-match.
+        let overlapping = ProviderCatalog {
+            rules: vec![
+                github_rule("one", &["refs/heads/main"], &["push"]),
+                github_rule("two", &["refs/heads/main"], &["push"]),
+            ],
+            resolved_trust: BTreeMap::new(),
+        };
+        assert!(matches!(
+            overlapping.select_verified(&ProviderClaimEvidence::GithubActions(github)),
+            Err(FederationError::AmbiguousRule)
         ));
     }
 

@@ -10,6 +10,14 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Security
 
+- 2026-12-10 - a federated invocation whose provider token names an unknown
+  key ID refetches the rule's discovery and JWKS documents at most once per
+  60 s (`JwksCachePolicy::unknown_kid_refresh_interval`) while the rule's
+  cache still holds a servable key set; before, any local client could drive
+  one fetch pair per second per rule with fabricated key IDs. With nothing
+  servable (cold cache or past `max_age + stale_if_error`) retries stay at
+  the 1 s `refresh_cooldown`. A key the provider starts signing with less
+  than 60 s after Basil's last fetch is rejected until the interval passes.
 - 2026-12-08 - updated the lockfile to the fixed releases for RUSTSEC-2026-0384
   (tokio 1.54.1), RUSTSEC-2026-0649 and RUSTSEC-2026-0650 (serde_json 1.0.157),
   RUSTSEC-2026-0382 (rustls-webpki 0.103.17), RUSTSEC-2026-0620
@@ -53,12 +61,21 @@ SPDX-License-Identifier: Apache-2.0
   `services.basil.policy.unauthenticatedSubject` is removed. `unixSubjects`
   entries render as a `host-process` subject on `process.uid` (user) or
   `process.gid.supplementary` (group).
+- 2026-12-10 - `JwksCachePolicy` gains the public field
+  `unknown_kid_refresh_interval`; struct literals must set it or use
+  `..JwksCachePolicy::default()`. `GenerationJwksCache::try_begin_refresh` now
+  gates revalidation only, and `should_refresh_on_unknown_kid` returns `false`
+  within the longer interval while a key set is servable.
 - 2026-12-08 - the minimum supported Rust version of `basil`, `basil-proto`
   and `basil-nats` rises from 1.85 to 1.88. The fixed ctutils and ml-kem
   releases need Rust 1.87.
 
 ### Changed
 
+- 2026-12-10 - new `ProviderCatalog::select_verified` selects exactly one rule
+  from verified provider claims. The federated invocation path now requires
+  it to name the rule that verified the token, and denies with the uniform
+  `UNAUTHORIZED` status on no match, an ambiguous match or a different rule.
 - 2026-12-10 - db-keystore 0.6.1-pre.2 with the exact Turso 0.8.4 family (WAL/SHM
   sidecar set re-verified unchanged: `-wal`, `-tshm`; `PINNED_TURSO_VERSION`
   moved to 0.8.4).
