@@ -702,7 +702,15 @@ pub enum GenerateSpec {
         /// Number of bytes.
         bytes: u32,
     },
-    /// An age identity (x25519), stored as a `value`.
+    /// A hybrid post-quantum age identity (ML-KEM-768 with X25519, `age::pq`):
+    /// `AGE-SECRET-KEY-PQ-1…`, recipient `age1pq1…`. Recommended for new
+    /// identities over `age-x25519`; consumers need an age implementation
+    /// that supports the `mlkem768x25519` recipient type. Private key
+    /// material: `value` class only.
+    AgePq,
+    /// A classic age identity (x25519), for consumers without post-quantum age
+    /// support. New identities should use `age-pq`. Private key material:
+    /// `value` class only.
     AgeX25519,
     /// A self-signed cert via `step-cli`: test/dev only, feature-gated.
     #[serde(rename_all = "camelCase")]
@@ -718,6 +726,23 @@ pub enum GenerateSpec {
         /// The other key name this is paired with.
         pair_of: String,
     },
+}
+
+impl GenerateSpec {
+    /// Whether this recipe generates private key material (an age identity or
+    /// a TLS private key). The loader refuses such a recipe on `class: public`,
+    /// which every registered subject may read (§3.5). The match is exhaustive,
+    /// so a new format must be classified here.
+    #[must_use]
+    pub const fn generates_private_key(&self) -> bool {
+        match self {
+            Self::AgePq | Self::AgeX25519 | Self::SelfSignedTlsPairOf { .. } => true,
+            Self::AsciiPrintable { .. }
+            | Self::Base64 { .. }
+            | Self::Hex { .. }
+            | Self::SelfSignedTls { .. } => false,
+        }
+    }
 }
 
 /// Parsed free-form labels (§2.6). Each entry is `name=value` or a bare slug.
@@ -876,6 +901,35 @@ mod tests {
 
         let g: GenerateSpec = serde_json::from_str(r#"{"format":"age-x25519"}"#).unwrap();
         assert_eq!(g, GenerateSpec::AgeX25519);
+
+        let g: GenerateSpec = serde_json::from_str(r#"{"format":"age-pq"}"#).unwrap();
+        assert_eq!(g, GenerateSpec::AgePq);
+        assert_eq!(
+            serde_json::to_string(&GenerateSpec::AgePq).unwrap(),
+            r#"{"format":"age-pq"}"#
+        );
+    }
+
+    #[test]
+    fn generate_spec_private_key_recipes_are_classified() {
+        assert!(GenerateSpec::AgePq.generates_private_key());
+        assert!(GenerateSpec::AgeX25519.generates_private_key());
+        assert!(
+            GenerateSpec::SelfSignedTlsPairOf {
+                pair_of: "c".into()
+            }
+            .generates_private_key()
+        );
+        assert!(!GenerateSpec::AsciiPrintable { bytes: 24 }.generates_private_key());
+        assert!(!GenerateSpec::Base64 { bytes: 24 }.generates_private_key());
+        assert!(!GenerateSpec::Hex { bytes: 24 }.generates_private_key());
+        assert!(
+            !GenerateSpec::SelfSignedTls {
+                common_name: "x".into(),
+                validity: "1h".into()
+            }
+            .generates_private_key()
+        );
     }
 
     #[test]

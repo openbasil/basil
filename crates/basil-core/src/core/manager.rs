@@ -2119,6 +2119,7 @@ impl BackendManager {
             GenerateSpec::AsciiPrintable { .. }
             | GenerateSpec::Base64 { .. }
             | GenerateSpec::Hex { .. }
+            | GenerateSpec::AgePq
             | GenerateSpec::AgeX25519 => Ok(vec![GeneratedWrite {
                 key_id: key_id.to_string(),
                 value: generate_value(spec)?,
@@ -2295,8 +2296,16 @@ const fn kem_provider_dispatch(
 /// (the 94 visible, non-space ASCII characters).
 const ASCII_PRINTABLE: &[u8] = b"!\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~";
 
+/// Copy a generated age identity out of its `SecretString` for the KV write.
+/// The only place a generated age identity is exposed.
+fn age_identity_bytes(identity: &age::secrecy::SecretString) -> Vec<u8> {
+    identity.expose_secret().as_bytes().to_vec()
+}
+
 /// Generate a fresh `value` from its catalog `generate` recipe (`vault-a2p`
-/// rotation path). Implements byte-string formats and in-process age identities.
+/// rotation path). Implements byte-string formats and in-process age identities
+/// (`age-pq`, the hybrid post-quantum type recommended for new identities, and
+/// the classic `age-x25519`).
 pub(crate) fn generate_value(spec: &GenerateSpec) -> Result<Vec<u8>, ManagerError> {
     use base64::Engine as _;
     use std::fmt::Write as _;
@@ -2329,15 +2338,16 @@ pub(crate) fn generate_value(spec: &GenerateSpec) -> Result<Vec<u8>, ManagerErro
             }
             Ok(out.into_bytes())
         }
+        GenerateSpec::AgePq => Ok(age_identity_bytes(
+            &age::pq::Identity::generate().to_string(),
+        )),
         #[expect(
             deprecated,
-            reason = "the `age-x25519` catalog format stays; the post-quantum format is basil-ntf5"
+            reason = "the `age-x25519` catalog format stays for consumers without post-quantum age support; new identities use `age-pq`"
         )]
-        GenerateSpec::AgeX25519 => Ok(age::x25519::Identity::generate()
-            .to_string()
-            .expose_secret()
-            .as_bytes()
-            .to_vec()),
+        GenerateSpec::AgeX25519 => Ok(age_identity_bytes(
+            &age::x25519::Identity::generate().to_string(),
+        )),
         GenerateSpec::SelfSignedTls {
             common_name,
             validity,
@@ -3945,6 +3955,18 @@ mod tests {
         assert!(identity.starts_with("AGE-SECRET-KEY-"));
         let parsed = identity.parse::<age::x25519::Identity>();
         assert!(parsed.is_ok(), "generated identity must parse");
+    }
+
+    #[test]
+    fn age_pq_generate_recipe_emits_parseable_identity() {
+        let value = generate_value(&GenerateSpec::AgePq).expect("age-pq identity generated");
+        let identity = String::from_utf8(value).expect("age-pq identity is utf8");
+        assert!(identity.starts_with("AGE-SECRET-KEY-PQ-1"));
+        let parsed = identity
+            .parse::<age::pq::Identity>()
+            .expect("generated pq identity must parse");
+        assert!(parsed.to_public().to_string().starts_with("age1pq1"));
+        assert!(identity.parse::<age::x25519::Identity>().is_err());
     }
 
     fn step_available() -> bool {

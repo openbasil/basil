@@ -99,6 +99,7 @@ let
     "ascii-printable"
     "base64"
     "hex"
+    "age-pq"
     "age-x25519"
     "self-signed-tls"
     "self-signed-tls-pair-of"
@@ -153,9 +154,19 @@ let
         example = "ascii-printable";
         description = ''
           Generation recipe discriminator. Value/public material may use
-          ascii-printable, base64, hex, age-x25519, self-signed-tls, or
+          ascii-printable, base64, hex, age-pq, age-x25519, self-signed-tls, or
           self-signed-tls-pair-of. Crypto keys with missing = "generate" are
           generated from keyType and do not need this block.
+
+          Use age-pq for a new age identity. It is the hybrid post-quantum
+          type (ML-KEM-768 with X25519; identities AGE-SECRET-KEY-PQ-1...,
+          recipients age1pq1...) and needs an age implementation that
+          supports it. age-x25519 remains for consumers that cannot read
+          post-quantum identities.
+
+          age-pq, age-x25519, and self-signed-tls-pair-of generate a private
+          key and are refused on class = "public", which every registered
+          subject may read; put such keys in class = "value".
         '';
       };
 

@@ -99,6 +99,12 @@ SPDX-License-Identifier: Apache-2.0
   intent-marker text that told the operator to run `--resume`.
   `StoreError::RekeyInProgress` now means only the on-disk intent marker. Code
   that matches `StoreError` exhaustively needs a new arm.
+- 2026-12-10 - the catalog loader refuses a `generate` recipe that produces a
+  private key (`age-pq`, `age-x25519`, `self-signed-tls-pair-of`) on a
+  `class: public` key, because every registered subject can read that class.
+  Loading fails with "key `<name>` (public) carries a generate recipe for a
+  private key, but class public is readable by every subject; use class
+  value". Such a catalog must move the key to `class: value`.
 - 2026-12-10 - the NixOS module writes policy subjects in the schema-3
   `domain` / `match` form the agent loads; before, it wrote the removed
   `allOf` principal arrays and the agent refused the generated policy.
@@ -121,6 +127,14 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Changed
 
+- 2026-12-10 - new catalog generate format `age-pq`: a hybrid post-quantum
+  age identity (ML-KEM-768 with X25519, `age::pq`), stored as
+  `AGE-SECRET-KEY-PQ-1...` with recipient `age1pq1...`. It is recommended for
+  new identities over `age-x25519`; consumers need an age implementation that
+  supports the `mlkem768x25519` recipient type (the age crate from 0.13).
+  `age-x25519` is unchanged. Switching an existing key's format takes effect
+  at its next generate or rotate, which yields a new recipient; files
+  encrypted to the old one still need the old identity.
 - 2026-12-10 - `ListConnections` and `basil connections list [--json]` also
   return the named listener rewire diagnostics (`rewire_required`, the entries
   `Reload` returns), so a subject with `op:connection_status` and no
@@ -173,8 +187,8 @@ SPDX-License-Identifier: Apache-2.0
 - 2026-12-08 - age 0.13.0 replaces 0.11.5. It shares Basil's ml-kem 0.3 line,
   removes the unmaintained proc-macro-error2 from the graph, and adds native
   post-quantum identities (`age::pq`, ML-KEM-768 with X25519). The `age-x25519`
-  generate format and classic X25519 unlock recipients work as before; a
-  post-quantum generate format is `basil-ntf5`.
+  generate format and classic X25519 unlock recipients work as before; the
+  post-quantum generate format is `age-pq`.
 - 2026-12-08 - async-nats 0.53, bip39 3, tpm2-protocol 1.0.2 (no source
   change from the reviewed 1.0.0), rcgen 0.14.12 in basil-tests, and
   ed25519-dalek 3 and x25519-dalek 3 in the examples. Manifest floors rise to

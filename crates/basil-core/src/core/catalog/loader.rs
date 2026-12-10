@@ -29,9 +29,7 @@ use super::policy::{
     ALL_OPS, ActionTerm, ActionTermError, Config, Grant, Op, ResolvedPolicy, ResolvedRule, Rule,
     SignatureKeyAlgorithm, SubjectDefinition, SubjectName,
 };
-use super::schema::{
-    BackendKind, Catalog, Class, Engine, GenerateSpec, KeyAlgorithm, KeyEntry, MissingPolicy,
-};
+use super::schema::{BackendKind, Catalog, Class, Engine, KeyAlgorithm, KeyEntry, MissingPolicy};
 
 /// A warning recorded during loading that is not fatal (§3.7). The broker should
 /// log these; they do not abort the load.
@@ -288,6 +286,16 @@ pub enum LoadError {
         key: String,
         /// The class.
         class: &'static str,
+    },
+
+    /// A recipe that generates private key material is on a `public` key, which
+    /// every registered subject may read (§3.5).
+    #[error(
+        "key `{key}` (public) carries a generate recipe for a private key, but class public is readable by every subject; use class value"
+    )]
+    PrivateKeyRecipeOnPublic {
+        /// The offending key name.
+        key: String,
     },
 
     /// A PKI engine entry is not shaped like a Vault issue endpoint.
@@ -1245,22 +1253,13 @@ fn validate_generate(name: &str, key: &KeyEntry) -> Result<(), LoadError> {
             key: name.to_string(),
             class: class_str(key.class),
         }),
-        _ => {
-            // Reference the recipe type so the import stays meaningful and to keep
-            // the match exhaustive over the documented shapes.
-            debug_assert!(matches!(
-                key.generate,
-                None | Some(
-                    GenerateSpec::AsciiPrintable { .. }
-                        | GenerateSpec::Base64 { .. }
-                        | GenerateSpec::Hex { .. }
-                        | GenerateSpec::AgeX25519
-                        | GenerateSpec::SelfSignedTls { .. }
-                        | GenerateSpec::SelfSignedTlsPairOf { .. }
-                )
-            ));
-            Ok(())
+        // A private-key recipe on the world-readable class would publish the key.
+        (true, _, Some(spec)) if key.class == Class::Public && spec.generates_private_key() => {
+            Err(LoadError::PrivateKeyRecipeOnPublic {
+                key: name.to_string(),
+            })
         }
+        _ => Ok(()),
     }
 }
 
@@ -2573,6 +2572,42 @@ mod tests {
     fn value_generate_with_recipe_is_ok() {
         let cat = catalog_json(
             r#""k": { "class": "value", "backend": "bao", "path": "p", "writable": true, "missing": "generate", "generate": { "format": "ascii-printable", "bytes": 24 }, "description": "d" }"#,
+        );
+        let pol = policy_json("", "");
+        assert!(load(&cat, &pol).is_ok());
+    }
+
+    #[test]
+    fn value_generate_age_pq_recipe_is_ok() {
+        let cat = catalog_json(
+            r#""k": { "class": "value", "backend": "bao", "path": "p", "writable": true, "missing": "generate", "generate": { "format": "age-pq" }, "description": "d" }"#,
+        );
+        let pol = policy_json("", "");
+        assert!(load(&cat, &pol).is_ok());
+    }
+
+    #[test]
+    fn private_key_recipe_on_public_key_is_fatal() {
+        for recipe in [
+            r#"{ "format": "age-pq" }"#,
+            r#"{ "format": "age-x25519" }"#,
+            r#"{ "format": "self-signed-tls-pair-of", "pairOf": "c" }"#,
+        ] {
+            let cat = catalog_json(&format!(
+                r#""k": {{ "class": "public", "backend": "bao", "path": "p", "writable": true, "missing": "generate", "generate": {recipe}, "description": "d" }}"#
+            ));
+            let pol = policy_json("", "");
+            assert!(
+                matches!(
+                    load(&cat, &pol),
+                    Err(LoadError::PrivateKeyRecipeOnPublic { .. })
+                ),
+                "{recipe} on class public must be refused"
+            );
+        }
+
+        let cat = catalog_json(
+            r#""k": { "class": "public", "backend": "bao", "path": "p", "writable": true, "missing": "generate", "generate": { "format": "self-signed-tls", "commonName": "x", "validity": "1h" }, "description": "d" }"#,
         );
         let pol = policy_json("", "");
         assert!(load(&cat, &pol).is_ok());
