@@ -43,6 +43,12 @@ SPDX-License-Identifier: Apache-2.0
   compiler; every Basil package and release is built with the pinned stable
   toolchain. Do not run a nightly-built `basil-nats-bridge` on an x86-64
   machine with AVX-512.
+- 2026-12-10 - the RUSTSEC-2026-0620 exception names its open tracking
+  ticket, basil-985o (removal once async-nats or nkeys moves to
+  curve25519-dalek 5), in place of the closed basil-0niq. A new
+  `advisory_ledger_parity` test in basil-tests fails `cargo test` when the
+  ignored advisory ids in `deny.toml` and `.cargo/audit.toml` differ, or a
+  `deny.toml` entry names no tracking ticket.
 - 2026-12-10 - a federated invocation whose provider token names an unknown
   key ID refetches the rule's discovery and JWKS documents at most once per
   60 s (`JwksCachePolicy::unknown_kid_refresh_interval`) while the rule's
