@@ -12,14 +12,19 @@
     clippy::expect_used,
     clippy::indexing_slicing,
     clippy::panic,
-    clippy::missing_panics_doc
+    clippy::missing_panics_doc,
+    // `TestDir` holds the `SPAWN_FENCE` read guard for the whole test on
+    // purpose; releasing it early would reopen the fork/flock race.
+    clippy::significant_drop_tightening
 )]
 
 use std::os::fd::{AsFd as _, OwnedFd};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::{Arc, Barrier};
+use std::sync::{
+    Arc, Barrier, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError,
+};
 
 use basil_keystore_backend::rekey::{
     BundleTransitionBinding, CANDIDATE_NAME, EpochPair, IntentMarker, KeystoreRekeyError,
@@ -49,10 +54,52 @@ const RELATIVE_PATH_ROOT_ENV: &str = "BASIL_REKEY_RELATIVE_PATH_ROOT";
 struct TestDir {
     path: PathBuf,
     fd: OwnedFd,
+    /// Held for the test's lifetime so a child spawn cannot overlap it; see
+    /// [`SPAWN_FENCE`]. Declared last so it is released after `fd`.
+    _spawn_fence: Option<RwLockReadGuard<'static, ()>>,
+}
+
+/// Fence between tests that hold rekey advisory locks and the one test that
+/// spawns a child process.
+///
+/// `flock` locks belong to the open file description. Between `fork` and
+/// `exec` the child holds a copy of every descriptor of this process,
+/// including another test's lock descriptor (`O_CLOEXEC` only closes it at
+/// `exec`). A test that drops its store and then takes the exclusive lock
+/// in that window sees `AgentLive`. Lock-holding tests take this shared;
+/// the spawning test takes it exclusively.
+static SPAWN_FENCE: RwLock<()> = RwLock::new(());
+
+/// Take [`SPAWN_FENCE`] exclusively without queueing as a waiting writer.
+///
+/// A blocking `write()` would make later readers wait behind it, and a test
+/// that already holds one `TestDir` and creates a second would then
+/// deadlock against this writer. `try_write` never blocks readers.
+fn acquire_spawn_fence() -> RwLockWriteGuard<'static, ()> {
+    loop {
+        match SPAWN_FENCE.try_write() {
+            Ok(guard) => return guard,
+            Err(TryLockError::Poisoned(poisoned)) => return poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+    }
 }
 
 impl TestDir {
     fn new(stem: &str) -> Self {
+        let fence = SPAWN_FENCE.read().unwrap_or_else(PoisonError::into_inner);
+        Self::create(stem, Some(fence))
+    }
+
+    /// A test directory that does not hold the spawn fence (for the test
+    /// that takes the fence exclusively).
+    fn unfenced(stem: &str) -> Self {
+        Self::create(stem, None)
+    }
+
+    fn create(stem: &str, spawn_fence: Option<RwLockReadGuard<'static, ()>>) -> Self {
         use std::sync::atomic::{AtomicU64, Ordering};
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
@@ -67,7 +114,11 @@ impl TestDir {
             Mode::empty(),
         )
         .expect("open test dir");
-        Self { path, fd }
+        Self {
+            path,
+            fd,
+            _spawn_fence: spawn_fence,
+        }
     }
 
     fn db_path(&self) -> PathBuf {
@@ -242,7 +293,8 @@ fn relative_path_chdir_child_rejects_before_mutation() {
 
 #[test]
 fn store_open_rejects_relative_path_during_process_wide_chdir_without_mutation() {
-    let dir = TestDir::new("relative-chdir");
+    let dir = TestDir::unfenced("relative-chdir");
+    let fence = acquire_spawn_fence();
     let status = Command::new(std::env::current_exe().expect("current test executable"))
         .arg("--exact")
         .arg("relative_path_chdir_child_rejects_before_mutation")
@@ -251,6 +303,7 @@ fn store_open_rejects_relative_path_during_process_wide_chdir_without_mutation()
         .env(RELATIVE_PATH_ROOT_ENV, &dir.path)
         .status()
         .expect("run isolated relative-path child");
+    drop(fence);
     assert!(status.success(), "relative-path child failed: {status}");
 }
 

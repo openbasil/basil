@@ -90,6 +90,140 @@ explicit `--resume` accepts no DEK and selects rollback or roll-forward from the
 marker-bound authenticated bundle. The command acquires the database lock
 before the bundle writer lock and holds both through marker-last cleanup.
 
+## Operating rekey/recover (runbook)
+
+This runbook is for operators who rotate the db-keystore DEK with
+`basil keystore rekey`. It also covers recovering an interrupted run with
+`basil keystore rekey --resume`. The command runs offline, so stop the agent
+first: while the agent holds the store's shared lock, the command refuses with
+"keystore is in use (advisory lock `<db>.rekey-lock` is held); stop the agent
+first".
+
+### 1. Before the run: prepare the replacement DEK on tmpfs
+
+The replacement DEK file is the plaintext key of the rekeyed database. Basil
+does not delete operator-owned key files, so the file outlives the run.
+
+- Create the file on a memory-backed tmpfs and not on a disk filesystem. On a
+  journaling filesystem or an SSD, deleting a file does not reliably erase its
+  blocks. Use a per-user runtime directory such as `/run/user/$UID` or a
+  dedicated tmpfs mount. tmpfs pages can be written to swap: use encrypted swap,
+  or no swap, on the host.
+- The command accepts only a regular file (it does not follow symlinks), owned
+  by the user who runs the command, with no group or world access bits (mode
+  `0600` or stricter), holding exactly 32 raw bytes. For example:
+
+  ```bash
+  umask 077
+  head -c 32 /dev/urandom > /run/user/$UID/keystore-new.dek
+  ```
+
+- Keep the pre-rekey sealed bundle backup and any old DEK copy until the run
+  prints its completion message (or `--resume` reports `resumed_swap` or
+  `swap_already_complete`, section 3). Destroy them only after that.
+
+Run the rotation:
+
+```bash
+basil keystore rekey --config agent.toml --backend <backend-id> \
+  --new-dek-file /run/user/$UID/keystore-new.dek --open <METHOD>
+```
+
+On success the command prints:
+
+```text
+rekeyed backend `<backend-id>`: verified and copied <N> records; bundle epoch <pre> -> <post>
+destroy any pre-rekey sealed-bundle backups and operator-held old DEK copies; Basil does not delete the replacement DEK file
+```
+
+### 2. After the run: backup hygiene is the erasure
+
+The old database and its `-wal`/`-tshm` sidecars are unlinked, not overwritten.
+Their residual ciphertext stays confidential only because the retired DEK
+exists nowhere: once the bundle epoch advances, the new bundle holds only the
+new DEK. Any surviving copy of the old DEK makes the residual ciphertext
+readable again. That includes a pre-rekey sealed-bundle backup, an old DEK
+file, and a backup or snapshot of either.
+
+- **Destroy every pre-rekey sealed-bundle backup and every old DEK copy** as
+  soon as the completion message is printed. A restored pre-rekey bundle backup
+  resurrects the old DEK.
+- **Do not rely on the epoch sidecar** (`<bundle>.epoch`, checked by
+  `verify_epoch_sidecar`). It refuses a bundle older than the last epoch it saw,
+  but it only catches accidental rollback, such as a restored backup or a
+  partial deploy. It is **not a security boundary against a local writer**:
+  anyone who can replace the bundle can usually delete the sidecar too, and a
+  missing sidecar is re-initialized rather than refused.
+- Remove the replacement DEK file from tmpfs once the new DEK is sealed in the
+  bundle and you no longer need a separate copy. If you keep a copy as a
+  recovery escrow, treat it as the live key.
+
+### 3. The single-readable-copy window
+
+A run commits by resealing the bundle, which advances its epoch. It then
+renames the staged candidate over the live database. Between those two steps,
+the bundle holds only the new DEK, and the live database is still encrypted
+with the old DEK. The staged candidate `.rekey-staging/candidate.db` is then
+the **only copy readable with the bundle's DEK**. The intent marker
+`<db>.rekey-intent` fences this window. While the marker exists, the agent
+refuses to open the store and names the recovery command.
+
+- **Never delete, move or edit `.rekey-staging` or `<db>.rekey-intent` while
+  the marker exists.** Losing the candidate in this window loses the keystore,
+  unless the pre-rekey bundle backup and old DEK still exist. That is why
+  section 1 keeps them until completion.
+- To recover from a crash, a kill or a failed run, run the resume command with
+  the same configuration, backend and unlock methods, and without a DEK file:
+
+  ```bash
+  basil keystore rekey --config agent.toml --backend <backend-id> --resume --open <METHOD>
+  ```
+
+  `--resume` never reads a DEK file. It authenticates the bundle and compares it
+  with the marker. A crash before the bundle commit is rolled back: the old DEK
+  stays in force, and you can rerun the fresh rotation. A crash after the commit
+  is rolled forward, by finishing the hash-checked rename or by detecting that
+  the rename already happened. The command prints:
+
+  ```text
+  recovered backend `<backend-id>` at authenticated bundle epoch <E>: <outcome>
+  ```
+
+  The outcome is `rolled_back`, `resumed_swap` or `swap_already_complete`.
+  After `resumed_swap` or `swap_already_complete`, apply section 2. After
+  `rolled_back`, the unlinked candidate is a full copy of the keystore
+  encrypted with the replacement DEK, and that DEK file can still read its
+  residual blocks. Delete that first replacement DEK file unless you rerun
+  with it; a DEK you rerun with becomes the live key (section 4, step 3).
+- A hash mismatch or an "unrecoverable … manual intervention required" error
+  means that the files are not in a state the protocol produces. The command
+  deletes nothing. Keep everything as it is and restore from a consistent
+  bundle-and-database pair.
+
+### 4. Stale staging directory
+
+A run killed after it created `.rekey-staging` but before it wrote the intent
+marker leaves a staging directory with no marker. A later fresh run refuses
+with:
+
+```text
+stale rekey staging directory `.rekey-staging` exists without an intent marker: inspect its contents, then remove it manually before rerunning `basil keystore rekey`
+```
+
+Basil never deletes the directory itself. To fix it:
+
+1. Confirm that `<db>.rekey-intent` does **not** exist. If it exists, do not
+   remove anything: run `--resume` (section 3).
+2. Inspect `.rekey-staging`. It should hold at most `candidate.db` and its
+   `-wal`/`-tshm` sidecars. These files are an uncommitted copy of the keystore
+   encrypted with the replacement DEK: the bundle was never resealed, so the
+   live database and the old DEK are still in force. Anything else in the
+   directory points to tampering. Investigate before you go on.
+3. Remove the directory, for example with `rm -r -- <db-dir>/.rekey-staging`.
+   Rerun the fresh rotation. If the replacement DEK file from the killed run
+   still exists, it can read that removed candidate: delete it unless you
+   rerun with it; a DEK you rerun with becomes the live key.
+
 ## Using it
 
 Enable through `basil-core`/`basil-bin` features of the same names (`db-keystore`,

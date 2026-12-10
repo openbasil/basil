@@ -36,3 +36,10 @@ the CLI (`mint-jwt`, `sign`/`verify`, `encrypt`/`decrypt`).
 
 Runtime files are written under `/tmp/basil-db-keystore-example` by default. Set
 `BASIL_EXAMPLE_WORKDIR` before running to use another directory.
+
+To rotate this example's DEK, stop the agent and run `basil keystore rekey`.
+To recover an interrupted rotation, run `basil keystore rekey --resume`. See
+the operator runbook in
+[`crates/basil-keystore-backend/README.md`](../../crates/basil-keystore-backend/README.md#operating-rekeyrecover-runbook).
+It covers backup hygiene, the window between the bundle commit and the
+database rename, stale staging and tmpfs DEK files.

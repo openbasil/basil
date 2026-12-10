@@ -99,6 +99,11 @@ SPDX-License-Identifier: Apache-2.0
   table sizes are now checked against 1 to 1000000 when the configuration is
   evaluated, rather than when the agent starts; the bucket fields are checked
   against the agent's 32-bit range.
+- 2026-12-10 - the `basil-keystore-backend` README now has an operator runbook
+  for `basil keystore rekey` and `--resume`. It covers backup hygiene, why the
+  epoch sidecar is no defence against a local writer, the window in which the
+  staged candidate is the only readable copy, stale staging and DEK files on
+  tmpfs.
 - 2026-12-09 - the flake follows `nixpkgs-26.11` and its lock is refreshed
   (nixpkgs, fenix, flake-utils). The 26.11 cargo hook asks crates to link
   system libraries (`AWS_LC_SYS_USE_SYSTEM=1`); the Basil packages opt out

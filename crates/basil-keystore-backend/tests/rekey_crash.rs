@@ -21,6 +21,7 @@ use std::os::unix::process::ExitStatusExt as _;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, TryRecvError};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use basil_keystore_backend::rekey::{
@@ -156,6 +157,16 @@ impl RecoveryExpectation {
         }
     }
 }
+
+/// Serializes the parent-side tests of this file.
+///
+/// `flock` locks belong to the open file description. Between `fork` and
+/// `exec` a spawned helper holds a copy of every descriptor of this process,
+/// including another test's rekey lock descriptor (`O_CLOEXEC` only closes
+/// it at `exec`). A test that drops its store and then takes the exclusive
+/// lock in that window sees `AgentLive`, so the spawning matrix and the
+/// lock-taking test must not overlap.
+static PARENT_TESTS: Mutex<()> = Mutex::new(());
 
 struct TestDir {
     path: PathBuf,
@@ -417,6 +428,7 @@ fn assert_clean_rekey_inventory(path: &Path, old_sidecars: bool) {
 
 #[test]
 fn subprocess_sigkill_recovery_matrix_covers_every_durable_state() {
+    let _serial = PARENT_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
     let cases = [
         (CrashState::AfterStaging, RecoveryExpectation::Missing),
         (
@@ -492,6 +504,8 @@ fn subprocess_sigkill_recovery_matrix_covers_every_durable_state() {
 #[test]
 fn substituted_lock_names_fail_closed() {
     use std::os::unix::fs::{PermissionsExt as _, symlink};
+
+    let _serial = PARENT_TESTS.lock().unwrap_or_else(PoisonError::into_inner);
 
     let symlink_dir = TestDir::new("lock-symlink");
     provision(&symlink_dir);
