@@ -17,7 +17,9 @@
 
 use tracing::{info, warn};
 
-use crate::actor::{AuthenticatedActor, ProofKind, SubjectResolutionError};
+use crate::actor::{
+    AuthenticatedActor, ProofKind, ProofSummary, SubjectResolutionError, UNRESOLVED_SUBJECT,
+};
 use crate::catalog::policy::Op;
 use crate::catalog::{AllowVia, Decision, DenyReason};
 use crate::catalog::{AuthorizationDomain, EvidenceState};
@@ -67,7 +69,8 @@ pub struct DecisionRecord {
     pub authorization_domain: Option<String>,
     /// Three-state result of the evidence evaluation that reached this record.
     pub evidence_state: String,
-    /// Evidence summaries that established the actor.
+    /// Evidence summaries that established the actor. On a denial recorded
+    /// before a subject resolved: the proofs that had already verified.
     pub authenticated_by: Vec<String>,
     /// Bounded matching-subject prefix for overlap diagnostics.
     pub matching_subjects: Vec<String>,
@@ -144,7 +147,7 @@ impl DecisionRecord {
             op,
             key: sanitize_log_value(key),
             actor_kind: "subject".to_string(),
-            actor_id: "unresolved".to_string(),
+            actor_id: UNRESOLVED_SUBJECT.to_string(),
             authorization_domain: authorization_domain.map(|domain| domain.token().to_string()),
             evidence_state: evidence_state.token().to_string(),
             authenticated_by: Vec::new(),
@@ -158,6 +161,14 @@ impl DecisionRecord {
             outcome: Outcome::Deny,
             reason: sanitize_log_value(reason),
         }
+    }
+
+    /// List the proofs that had verified when this denial was recorded
+    /// before a subject resolved.
+    #[must_use]
+    pub fn with_verified_proofs(mut self, proofs: &[ProofSummary]) -> Self {
+        self.authenticated_by = proofs.iter().map(proof_token).collect();
+        self
     }
 
     /// Build a denied record with bounded subject-resolution diagnostics.
@@ -317,22 +328,20 @@ fn sanitize_log_value(value: &str) -> String {
 }
 
 fn authenticated_by(actor: &AuthenticatedActor) -> Vec<String> {
-    actor
-        .authenticated_by
-        .iter()
-        .map(|proof| {
-            let kind = match proof.kind {
-                ProofKind::ProcessCredentials => "process-credentials",
-                ProofKind::SystemdUnit => "systemd-unit",
-                ProofKind::SignatureKey => "signature-key",
-                ProofKind::ProviderJwt => "provider-jwt",
-            };
-            proof.fingerprint.as_ref().map_or_else(
-                || format!("{kind}:{}", proof.subject),
-                |fingerprint| format!("{kind}:{}:{fingerprint}", proof.subject),
-            )
-        })
-        .collect()
+    actor.authenticated_by.iter().map(proof_token).collect()
+}
+
+fn proof_token(proof: &ProofSummary) -> String {
+    let kind = match proof.kind {
+        ProofKind::ProcessCredentials => "process-credentials",
+        ProofKind::SystemdUnit => "systemd-unit",
+        ProofKind::SignatureKey => "signature-key",
+        ProofKind::ProviderJwt => "provider-jwt",
+    };
+    proof.fingerprint.as_ref().map_or_else(
+        || format!("{kind}:{}", proof.subject),
+        |fingerprint| format!("{kind}:{}:{fingerprint}", proof.subject),
+    )
 }
 
 fn presenter_kind(actor: &AuthenticatedActor) -> String {
@@ -394,7 +403,9 @@ const fn deny_reason_str(reason: DenyReason) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actor::{PresenterInfo, ProofSummary, TransportInfo};
+    use crate::actor::{PresenterInfo, TransportInfo};
+    use crate::catalog::evidence::SignatureKeyEvidence;
+    use crate::catalog::policy::SignatureKeyAlgorithm;
 
     fn actor() -> AuthenticatedActor {
         AuthenticatedActor {
@@ -541,5 +552,41 @@ mod tests {
         assert_eq!(record.no_match_subject_count, 3);
         assert_eq!(record.unavailable_subject_count, 1);
         assert!(record.matching_subjects_truncated);
+    }
+
+    #[test]
+    fn with_verified_proofs_lists_proofs_on_an_unresolved_record() {
+        let key_proof = ProofSummary::unresolved_signature_key(&SignatureKeyEvidence {
+            algorithm: SignatureKeyAlgorithm::Ed25519,
+            public: "public-key-material".to_string(),
+        });
+        let fingerprint = key_proof
+            .fingerprint
+            .clone()
+            .expect("signature-key proofs carry a fingerprint");
+        assert!(fingerprint.starts_with("sha256:"));
+        let provider_proof = ProofSummary {
+            kind: ProofKind::ProviderJwt,
+            subject: "ci.deploy".to_string(),
+            fingerprint: Some("token-digest".to_string()),
+        };
+        let record = DecisionRecord::from_resolution_error(
+            6,
+            &PeerInfo::default(),
+            Op::Decrypt,
+            "app.secret",
+            None,
+            EvidenceState::NoMatch,
+            "response_key_rejected: unknown_key",
+        )
+        .with_verified_proofs(&[key_proof, provider_proof]);
+        assert_eq!(record.actor_id, "unresolved");
+        assert_eq!(
+            record.authenticated_by,
+            [
+                format!("signature-key:unresolved:{fingerprint}"),
+                "provider-jwt:ci.deploy:token-digest".to_string(),
+            ]
+        );
     }
 }

@@ -33,6 +33,7 @@ use crate::catalog::evidence::{
     EvidencePredicate, EvidenceState, EvidenceValue, SignatureKeyEvidence,
 };
 use crate::catalog::policy::{Op, ResolvedPolicy, SignatureKeyAlgorithm};
+use crate::core::ci_federation::VerifiedProviderEvidence;
 use crate::core::ci_federation_audit::{
     CiInvocationAudit, CiQuotaState, CiTerminalOutcome, CiTerminalReason, CiTerminalStage,
 };
@@ -662,17 +663,16 @@ impl BrokerGrpc {
                     CiTerminalReason::EnvelopeRejected,
                 );
                 if let ResponseRecipientRejection::CatalogKey(reason) = &rejection {
-                    tracing::debug!(
-                        reason = %reason,
-                        response_key_id = %sealed
+                    trace_response_key_rejected(
+                        *reason,
+                        sealed
                             .claims
                             .response_key_id
                             .as_ref()
                             .map_or("", key_id_for_audit),
-                        "sealed invocation response key rejected"
                     );
-                    self.state
-                        .record_decision(&DecisionRecord::from_resolution_error(
+                    self.state.record_decision(
+                        &DecisionRecord::from_resolution_error(
                             generation_id,
                             &peer,
                             Op::Decrypt,
@@ -680,15 +680,20 @@ impl BrokerGrpc {
                             None,
                             EvidenceState::NoMatch,
                             &format!("response_key_rejected: {reason}"),
-                        ));
+                        )
+                        .with_verified_proofs(&verified_proofs(
+                            provider_evidence.as_ref(),
+                            &policy_verifier,
+                        )),
+                    );
                 }
                 return Err(rejection.into_status());
             }
         };
 
         let Some(uid) = peer.uid else {
-            self.state
-                .record_decision(&DecisionRecord::from_resolution_error(
+            self.state.record_decision(
+                &DecisionRecord::from_resolution_error(
                     generation_id,
                     &peer,
                     Op::Decrypt,
@@ -696,7 +701,12 @@ impl BrokerGrpc {
                     None,
                     EvidenceState::Unavailable,
                     "invalid_actor_proof",
-                ));
+                )
+                .with_verified_proofs(&verified_proofs(
+                    provider_evidence.as_ref(),
+                    &policy_verifier,
+                )),
+            );
             finish_ci_audit(
                 &mut ci_audit,
                 CiTerminalStage::SubjectResolution,
@@ -737,8 +747,8 @@ impl BrokerGrpc {
                 audit.freshness_denied();
             }
             tracing::debug!(reason = %denial, "sealed invocation freshness challenge denied");
-            self.state
-                .record_decision(&DecisionRecord::from_resolution_error(
+            self.state.record_decision(
+                &DecisionRecord::from_resolution_error(
                     generation_id,
                     &peer,
                     Op::Decrypt,
@@ -746,7 +756,12 @@ impl BrokerGrpc {
                     None,
                     EvidenceState::NoMatch,
                     &format!("freshness_challenge_denied: {denial}"),
-                ));
+                )
+                .with_verified_proofs(&verified_proofs(
+                    provider_evidence.as_ref(),
+                    &policy_verifier,
+                )),
+            );
             let response_subject = sealed
                 .claims
                 .response_subject
@@ -789,11 +804,7 @@ impl BrokerGrpc {
                 );
                 return Err(unauthorized_invocation());
             };
-            actor.authenticated_by.push(ProofSummary {
-                kind: ProofKind::ProviderJwt,
-                subject: provider.subject.clone(),
-                fingerprint: Some(encode_id(provider.claims.token_digest())),
-            });
+            actor.authenticated_by.push(provider_jwt_proof(provider));
             actor.presenter = PresenterInfo::from(&peer);
             actor.transport = TransportInfo::default();
             actor
@@ -802,15 +813,17 @@ impl BrokerGrpc {
             evidence.invocation_signature_key =
                 EvidenceValue::Available(policy_verifier.verified_key()?);
             resolve_evidence_actor(&policy, &evidence, &peer).map_err(|error| {
-                self.state
-                    .record_decision(&DecisionRecord::from_subject_resolution_error(
+                self.state.record_decision(
+                    &DecisionRecord::from_subject_resolution_error(
                         generation_id,
                         &peer,
                         Op::Decrypt,
                         key_id_for_audit(&sealed.recipient_key_id),
                         &error,
                         "invalid_actor_proof",
-                    ));
+                    )
+                    .with_verified_proofs(&verified_proofs(None, &policy_verifier)),
+                );
                 unauthorized_invocation()
             })?
         };
@@ -2063,6 +2076,50 @@ const RESPONSE_KEY_REJECTED: &str = "response encryption key rejected";
 /// `response_key_rejected: <token>` and in debug tracing.
 fn response_key_rejected() -> Status {
     invalid_request(INVOKE_OP, RESPONSE_KEY_REJECTED)
+}
+
+/// Debug trace of a catalog response key refused at SPEC rev 4.2 step 3.
+///
+/// `response_key_id` is caller-chosen text the catalog did not accept (any
+/// UTF-8 of 1 to 128 bytes). It is recorded with `?`: `Debug` for `str`
+/// escapes control characters, and the text sinks write `%` fields as is.
+fn trace_response_key_rejected(reason: CatalogResponseKeyRejection, response_key_id: &str) {
+    tracing::debug!(
+        reason = %reason,
+        response_key_id = ?response_key_id,
+        "sealed invocation response key rejected"
+    );
+}
+
+/// The `provider-jwt` proof of a verified provider token, as allowed
+/// records and preflight denial records both list it.
+fn provider_jwt_proof(provider: &VerifiedProviderEvidence) -> ProofSummary {
+    ProofSummary {
+        kind: ProofKind::ProviderJwt,
+        subject: provider.subject.clone(),
+        fingerprint: Some(encode_id(provider.claims.token_digest())),
+    }
+}
+
+/// The proofs verified before subject resolution, for a preflight denial
+/// record: the provider token on a federated request, otherwise the
+/// policy signature key that verified the outer signature. A verifier
+/// without a verified key gives no proof; the denial is recorded anyway.
+fn verified_proofs(
+    provider: Option<&VerifiedProviderEvidence>,
+    verifier: &PolicyVerifier<'_>,
+) -> Vec<ProofSummary> {
+    provider.map_or_else(
+        || {
+            verifier
+                .verified_key()
+                .ok()
+                .map(|key| ProofSummary::unresolved_signature_key(&key))
+                .into_iter()
+                .collect()
+        },
+        |provider| vec![provider_jwt_proof(provider)],
+    )
 }
 
 fn unauthorized_invocation() -> Status {
@@ -4034,6 +4091,7 @@ mod tests {
                     .await;
             statuses.push(prepare_err(&fixture, message).await);
         }
+        let client_key_proof = client_key_proof_token(&fixture);
         drop(fixture);
 
         let first = &statuses[0];
@@ -4051,11 +4109,9 @@ mod tests {
             }
         }
 
-        let contents = std::fs::read_to_string(&path).expect("read flushed audit log");
-        let reasons = contents
-            .lines()
-            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("audit JSON"))
-            .filter(|value| value["event_kind"] == "basil.audit.authz")
+        let records = authz_records(&path);
+        let reasons = records
+            .iter()
             .map(|value| value["reason"].as_str().unwrap_or_default().to_string())
             .collect::<Vec<_>>();
         assert_eq!(
@@ -4066,7 +4122,149 @@ mod tests {
                 "response_key_rejected: wrong_broker_key_use",
             ]
         );
+        // Each record names the policy key that verified the outer
+        // signature, so a probing sweep is attributable to its client key.
+        for record in &records {
+            assert_eq!(record["actor_id"], "unresolved");
+            assert_eq!(
+                record["authenticated_by"],
+                serde_json::json!([client_key_proof.clone()])
+            );
+        }
         std::fs::remove_file(path).expect("remove test audit log");
+    }
+
+    /// The `authenticated_by` entry a denial before subject resolution
+    /// records for the fixture's client signature key.
+    fn client_key_proof_token(fixture: &Fixture) -> String {
+        let proof = ProofSummary::unresolved_signature_key(&SignatureKeyEvidence {
+            algorithm: SignatureKeyAlgorithm::Ed25519,
+            public: policy_public(&fixture.client_signer),
+        });
+        format!(
+            "signature-key:{}:{}",
+            proof.subject,
+            proof.fingerprint.expect("signature-key proof fingerprint")
+        )
+    }
+
+    /// The `basil.audit.authz` records of a flushed audit log file.
+    fn authz_records(path: &std::path::Path) -> Vec<serde_json::Value> {
+        std::fs::read_to_string(path)
+            .expect("read flushed audit log")
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).expect("audit JSON"))
+            .filter(|value| value["event_kind"] == "basil.audit.authz")
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn freshness_denial_audit_record_shares_the_allowed_key_fingerprint() {
+        let path = std::env::temp_dir().join(format!(
+            "basil-freshness-denial-audit-{}.jsonl",
+            uuid::Uuid::new_v4()
+        ));
+        let audit = Arc::new(AuditLog::open(&path).expect("open test audit log"));
+        let fixture = fixture_with_audit(Some(audit));
+        let message = challenged_request(&fixture, b"challenged-audit").await;
+        let first = fixture
+            .service
+            .invoke(request(message.clone()))
+            .await
+            .unwrap()
+            .into_inner();
+        let (_, body) = verify_response(&fixture, &first, &message).await;
+        assert_eq!(body.status, InvocationStatus::ok());
+        let replayed = fixture
+            .service
+            .invoke(request(message.clone()))
+            .await
+            .unwrap()
+            .into_inner();
+        let (_, body) = verify_response(&fixture, &replayed, &message).await;
+        assert_eq!(body.status, InvocationStatus::challenge_unknown());
+        drop(fixture);
+
+        let records = authz_records(&path);
+        let denial = records
+            .iter()
+            .find(|record| {
+                record["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.starts_with("freshness_challenge_denied"))
+            })
+            .expect("freshness denial record");
+        let denial_proofs = denial["authenticated_by"]
+            .as_array()
+            .expect("authenticated_by array");
+        assert_eq!(denial_proofs.len(), 1);
+        let fingerprint = denial_proofs[0]
+            .as_str()
+            .and_then(|proof| proof.strip_prefix("signature-key:unresolved:"))
+            .expect("unresolved signature-key proof");
+        assert!(fingerprint.starts_with("sha256:"));
+        let allowed_proof = format!("signature-key:{CLIENT_SUBJECT}:{fingerprint}");
+        assert!(
+            records.iter().any(|record| record["outcome"] == "allow"
+                && record["authenticated_by"]
+                    .as_array()
+                    .is_some_and(|proofs| proofs.iter().any(|proof| proof == &allowed_proof))),
+            "an allowed record of the first invoke carries {allowed_proof}: {records:?}"
+        );
+        std::fs::remove_file(path).expect("remove test audit log");
+    }
+
+    /// A `Write` sink over a shared buffer, for capturing rendered events.
+    #[derive(Clone, Default)]
+    struct CapturedOutput(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedOutput {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0
+                .lock()
+                .expect("captured output lock")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn response_key_rejection_trace_escapes_caller_chosen_key_id() {
+        let output = CapturedOutput::default();
+        let writer = output.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            // Callsite interest is cached process-wide; rebuild it against
+            // this scoped subscriber before emitting (basil-yr0z).
+            tracing::callsite::rebuild_interest_cache();
+            trace_response_key_rejected(
+                CatalogResponseKeyRejection::Unknown,
+                "x\n2026-12-10T00:00:00Z  INFO basil_core: forged\u{1b}[2J",
+            );
+        });
+
+        let bytes = output.0.lock().expect("captured output lock").clone();
+        let rendered = String::from_utf8(bytes).expect("UTF-8 log output");
+        assert!(
+            rendered.contains("sealed invocation response key rejected"),
+            "{rendered:?}"
+        );
+        assert!(rendered.contains("reason=unknown_key"), "{rendered:?}");
+        let line = rendered.strip_suffix('\n').expect("one trailing newline");
+        assert!(
+            !line.chars().any(char::is_control),
+            "raw control character in {line:?}"
+        );
+        assert!(line.contains("\\n"), "{line:?}");
+        assert!(line.contains("\\u{1b}"), "{line:?}");
     }
 
     #[tokio::test]

@@ -10,6 +10,17 @@ SPDX-License-Identifier: Apache-2.0
 
 ### Security
 
+- 2026-12-10 - at debug level the rejected response key id of a sealed
+  invocation is now written escaped and quoted; before, a caller holding a
+  policy-known signature key could forge log lines or inject terminal escapes
+  when debug logging was on.
+- 2026-12-10 - `basil.audit.authz` denials recorded after the request
+  signature verified and before a subject resolved (`response_key_rejected`,
+  `freshness_challenge_denied`, `invalid_actor_proof`) now list the verified
+  proof in `authenticated_by`: `signature-key:unresolved:sha256:...` (the same
+  fingerprint the key's allowed records carry) or
+  `provider-jwt:<subject>:<digest>`. Before, the list was empty, so a probing
+  sweep through a courier was attributed only to the courier.
 - 2026-12-10 - a rejected catalog response key on a sealed invocation (unknown,
   not class `sealing`, or not `broker_key_use=response-encryption`) now returns
   one fixed `INVALID_REQUEST` status, `response encryption key rejected`, with
@@ -105,6 +116,11 @@ SPDX-License-Identifier: Apache-2.0
   Loading fails with "key `<name>` (public) carries a generate recipe for a
   private key, but class public is readable by every subject; use class
   value". Such a catalog must move the key to `class: value`.
+- 2026-12-10 - `basil-core` API: `GithubSelection`, `ForgejoSelection`,
+  `ProviderCatalog::select_github` and `ProviderCatalog::select_forgejo` are
+  removed; use `ProviderCatalog::select_verified`. Each provider's rule
+  selectors are now stated once and shared by token verification and rule
+  selection; the set of accepted tokens is unchanged.
 - 2026-12-10 - the NixOS module writes policy subjects in the schema-3
   `domain` / `match` form the agent loads; before, it wrote the removed
   `allOf` principal arrays and the agent refused the generated policy.

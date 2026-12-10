@@ -63,6 +63,25 @@ pub struct ProofSummary {
     pub fingerprint: Option<String>,
 }
 
+/// The subject slot of an audit record or proof written before any subject
+/// resolved.
+pub(crate) const UNRESOLVED_SUBJECT: &str = "unresolved";
+
+impl ProofSummary {
+    /// The invocation signature key that verified a request denied before
+    /// any subject resolved. The subject slot holds `unresolved`; the
+    /// fingerprint is the one a resolved actor's `signature-key` proof
+    /// carries, so a denial and an allow by the same key share it.
+    #[must_use]
+    pub fn unresolved_signature_key(key: &SignatureKeyEvidence) -> Self {
+        Self {
+            kind: ProofKind::SignatureKey,
+            subject: UNRESOLVED_SUBJECT.to_string(),
+            fingerprint: Some(signature_key_fingerprint(key)),
+        }
+    }
+}
+
 /// Bounded proof kinds suitable for trusted audit output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProofKind {

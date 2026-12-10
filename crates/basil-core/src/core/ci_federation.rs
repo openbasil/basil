@@ -661,48 +661,6 @@ impl<'de> Deserialize<'de> for ProviderCatalog {
     }
 }
 
-/// Typed evidence used to select one GitHub provider rule.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GithubSelection<'a> {
-    /// Stable numeric repository ID from the verified token.
-    pub repository_id: u64,
-    /// Stable numeric owner ID from the verified token.
-    pub repository_owner_id: u64,
-    /// Exact reusable workflow identity from the verified token.
-    pub workflow_ref: &'a str,
-    /// Exact workflow commit from the verified token.
-    pub workflow_sha: &'a str,
-    /// Protected ref or tag from the verified token.
-    pub ref_name: &'a str,
-    /// Event name from the verified token.
-    pub event_name: &'a str,
-    /// Runner environment from the verified token.
-    pub runner_environment: &'a str,
-    /// Protected deployment environment from the verified token.
-    pub environment: Option<&'a str>,
-}
-
-/// Typed evidence used to select one Forgejo provider rule.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ForgejoSelection<'a> {
-    /// Stable numeric repository ID from the verified token.
-    pub repository_id: u64,
-    /// Stable numeric owner ID from the verified token.
-    pub repository_owner_id: u64,
-    /// Exact same-repository workflow identity from the verified token.
-    pub workflow_ref: &'a str,
-    /// Exact triggering ref from the verified token.
-    pub ref_name: &'a str,
-    /// Exact ref type from the verified token.
-    pub ref_type: &'a str,
-    /// Exact triggering commit from the verified token.
-    pub sha: &'a str,
-    /// Exact run ID from the verified token.
-    pub run_id: u64,
-    /// Exact run attempt from the verified token.
-    pub run_attempt: u64,
-}
-
 /// One unambiguous selected provider rule.
 #[derive(Debug, Clone, Copy)]
 pub struct SelectedProvider<'a> {
@@ -835,42 +793,9 @@ impl ProviderCatalog {
             .collect()
     }
 
-    /// Select exactly one GitHub rule from already typed and verified evidence.
-    pub fn select_github(
-        &self,
-        selection: &GithubSelection<'_>,
-    ) -> Result<SelectedProvider<'_>, FederationError> {
-        let matches = self.rules.iter().filter(|rule| {
-            let ProviderConfig::GithubActions(github) = &rule.provider else {
-                return false;
-            };
-            let repository_matches = github.repository_id == selection.repository_id
-                && github.repository_owner_id == selection.repository_owner_id;
-            let workflow_matches = github.job_workflow_ref == selection.workflow_ref
-                && github.job_workflow_sha == selection.workflow_sha;
-            repository_matches
-                && workflow_matches
-                && github
-                    .protected_refs
-                    .iter()
-                    .any(|value| value == selection.ref_name)
-                && github
-                    .events
-                    .iter()
-                    .any(|value| value == selection.event_name)
-                && github
-                    .runner_environments
-                    .iter()
-                    .any(|value| value == selection.runner_environment)
-                && github.environment.as_deref() == selection.environment
-        });
-        exactly_one(matches)
-    }
-
     /// Select exactly one rule from verified provider claims.
     ///
-    /// Builds the provider's typed selection from the claims and delegates to
-    /// [`Self::select_github`] or [`Self::select_forgejo`]. The serving path
+    /// Counts the rules whose selectors match the claims. The serving path
     /// calls this after a rule verified the token and denies unless the
     /// selected rule is the one that verified it, so "exactly one rule"
     /// holds at runtime and not only at catalog load.
@@ -878,53 +803,72 @@ impl ProviderCatalog {
         &self,
         claims: &ProviderClaimEvidence,
     ) -> Result<SelectedProvider<'_>, FederationError> {
-        match claims {
-            ProviderClaimEvidence::GithubActions(evidence) => {
-                self.select_github(&GithubSelection {
-                    repository_id: evidence.repository_id,
-                    repository_owner_id: evidence.repository_owner_id,
-                    workflow_ref: &evidence.workflow_ref,
-                    workflow_sha: &evidence.workflow_sha,
-                    ref_name: &evidence.ref_name,
-                    event_name: &evidence.event_name,
-                    runner_environment: &evidence.runner_environment,
-                    environment: evidence.environment.as_deref(),
-                })
+        exactly_one(
+            self.rules
+                .iter()
+                .filter(|rule| rule.provider.selects(claims)),
+        )
+    }
+}
+
+impl ProviderConfig {
+    /// Whether this rule's selectors match verified claims of its own
+    /// provider kind; claims of another kind never match.
+    fn selects(&self, claims: &ProviderClaimEvidence) -> bool {
+        match (self, claims) {
+            (Self::GithubActions(rule), ProviderClaimEvidence::GithubActions(evidence)) => {
+                rule.selects(evidence)
             }
-            ProviderClaimEvidence::ForgejoActions(evidence) => {
-                self.select_forgejo(&ForgejoSelection {
-                    repository_id: evidence.repository_id,
-                    repository_owner_id: evidence.repository_owner_id,
-                    workflow_ref: &evidence.workflow_ref,
-                    ref_name: &evidence.ref_name,
-                    ref_type: &evidence.ref_type,
-                    sha: &evidence.sha,
-                    run_id: evidence.run_id,
-                    run_attempt: evidence.run_attempt,
-                })
+            (Self::ForgejoActions(rule), ProviderClaimEvidence::ForgejoActions(evidence)) => {
+                rule.selects(evidence)
             }
+            _ => false,
         }
     }
+}
 
-    /// Select exactly one Forgejo rule from already typed and verified evidence.
-    pub fn select_forgejo(
-        &self,
-        selection: &ForgejoSelection<'_>,
-    ) -> Result<SelectedProvider<'_>, FederationError> {
-        let matches = self.rules.iter().filter(|rule| {
-            let ProviderConfig::ForgejoActions(forgejo) = &rule.provider else {
-                return false;
-            };
-            forgejo.repository_id == selection.repository_id
-                && forgejo.repository_owner_id == selection.repository_owner_id
-                && forgejo.workflow_ref == selection.workflow_ref
-                && forgejo.ref_name == selection.ref_name
-                && forgejo.ref_type == selection.ref_type
-                && forgejo.sha == selection.sha
-                && forgejo.run_id == selection.run_id
-                && forgejo.run_attempt == selection.run_attempt
-        });
-        exactly_one(matches)
+impl GithubActionsRule {
+    /// Whether this rule's selectors match typed token evidence.
+    ///
+    /// The one statement of the GitHub selectors: [`verify_github`] denies a
+    /// token its rule does not select and [`ProviderCatalog::select_verified`]
+    /// counts the rules that select verified evidence. A new selector also
+    /// belongs in `github_rules_overlap`.
+    fn selects(&self, evidence: &GithubEvidence) -> bool {
+        let repository_matches = self.repository_id == evidence.repository_id
+            && self.repository_owner_id == evidence.repository_owner_id;
+        // The rule's `job_workflow_*` names the token's `job_workflow_*`
+        // claims, which the evidence keeps as `workflow_*`.
+        let workflow_matches = self.job_workflow_ref == evidence.workflow_ref
+            && self.job_workflow_sha == evidence.workflow_sha;
+        repository_matches
+            && workflow_matches
+            && self.protected_refs.contains(&evidence.ref_name)
+            && self.events.contains(&evidence.event_name)
+            && self
+                .runner_environments
+                .contains(&evidence.runner_environment)
+            && self.environment == evidence.environment
+    }
+}
+
+impl ForgejoActionsRule {
+    /// Whether this rule's selectors match typed token evidence.
+    ///
+    /// The one statement of the Forgejo selectors: [`verify_forgejo`] denies
+    /// a token its rule does not select and
+    /// [`ProviderCatalog::select_verified`] counts the rules that select
+    /// verified evidence. A new selector also belongs in
+    /// `forgejo_rules_overlap`.
+    fn selects(&self, evidence: &ForgejoEvidence) -> bool {
+        self.repository_id == evidence.repository_id
+            && self.repository_owner_id == evidence.repository_owner_id
+            && self.workflow_ref == evidence.workflow_ref
+            && self.ref_name == evidence.ref_name
+            && self.ref_type == evidence.ref_type
+            && self.sha == evidence.sha
+            && self.run_id == evidence.run_id
+            && self.run_attempt == evidence.run_attempt
     }
 }
 
@@ -2185,8 +2129,6 @@ pub fn verify_github(
         || claims.aud != proof_audience(proof_public_key)
         || claims.sub.is_empty()
         || claims.repository.is_empty()
-        || decimal(&claims.repository_id)? != rule.repository_id
-        || decimal(&claims.repository_owner_id)? != rule.repository_owner_id
         || claims.exp < claims.iat
         || claims.iat > now_secs.saturating_add(rule.clock_skew_secs)
         || claims
@@ -2194,15 +2136,6 @@ pub fn verify_github(
             .is_some_and(|nbf| nbf > now_secs.saturating_add(rule.clock_skew_secs))
         || claims.exp.saturating_add(rule.clock_skew_secs) < now_secs
         || now_secs.saturating_sub(claims.iat) > rule.max_token_age_secs
-        || !rule.protected_refs.iter().any(|v| v == &claims.ref_field)
-        || !rule.events.iter().any(|v| v == &claims.event_name)
-        || !rule
-            .runner_environments
-            .iter()
-            .any(|v| v == &claims.runner_environment)
-        || rule.environment.as_deref() != claims.environment.as_deref()
-        || claims.job_workflow_ref != rule.job_workflow_ref
-        || claims.job_workflow_sha != rule.job_workflow_sha
     {
         return Err(FederationError::ProviderRejected);
     }
@@ -2211,7 +2144,7 @@ pub fn verify_github(
     }
     let jti = correlation.digest("basil-ci-jti", claims.jti.as_bytes())?;
     let token_digest = correlation.token_digest(token.as_bytes())?;
-    Ok(GithubEvidence {
+    let evidence = GithubEvidence {
         repository_id: decimal(&claims.repository_id)?,
         repository_owner_id: decimal(&claims.repository_owner_id)?,
         repository: claims.repository,
@@ -2226,7 +2159,11 @@ pub fn verify_github(
         run_attempt: decimal(&claims.run_attempt)?,
         jti_digest: jti,
         token_digest,
-    })
+    };
+    if !rule.selects(&evidence) {
+        return Err(FederationError::ProviderRejected);
+    }
+    Ok(evidence)
 }
 
 /// Verify a Forgejo Actions token against one trusted run-specific grant and
@@ -2284,7 +2221,7 @@ pub fn verify_forgejo(
     check_forgejo_claims(rule, &claims, proof_public_key, now_secs)?;
     let jti = correlation.digest("basil-ci-jti", claims.jti.as_bytes())?;
     let token_digest = correlation.token_digest(token.as_bytes())?;
-    Ok(ForgejoEvidence {
+    let evidence = ForgejoEvidence {
         repository_id: decimal(&claims.repository_id)?,
         repository_owner_id: decimal(&claims.repository_owner_id)?,
         repository: claims.repository,
@@ -2298,10 +2235,15 @@ pub fn verify_forgejo(
         event_name: claims.event_name,
         jti_digest: jti,
         token_digest,
-    })
+    };
+    if !rule.selects(&evidence) {
+        return Err(FederationError::ProviderRejected);
+    }
+    Ok(evidence)
 }
 
-/// Apply the exact Forgejo selector, denial, temporal, and grant-window rules.
+/// Apply the Forgejo denial, temporal and grant-window rules; the rule
+/// selectors are `ForgejoActionsRule::selects`.
 fn check_forgejo_claims(
     rule: &ForgejoActionsRule,
     claims: &ForgejoClaims,
@@ -2312,21 +2254,13 @@ fn check_forgejo_claims(
         || claims.aud != proof_audience(proof_public_key)
         || claims.sub.is_empty()
         || claims.repository.is_empty()
-        || decimal(&claims.repository_id)? != rule.repository_id
-        || decimal(&claims.repository_owner_id)? != rule.repository_owner_id
         || claims.event_name != FORGEJO_EVENT
-        || claims.ref_field != rule.ref_name
-        || claims.ref_type != rule.ref_type
-        || claims.sha != rule.sha
-        || claims.workflow_ref != rule.workflow_ref
         // Same-repository workflow only: the workflow identity must belong to
         // the repository the token was issued for.
         || !claims
             .workflow_ref
             .strip_prefix(claims.repository.as_str())
             .is_some_and(|rest| rest.starts_with('/'))
-        || decimal(&claims.run_id)? != rule.run_id
-        || decimal(&claims.run_attempt)? != rule.run_attempt
         // Forgejo publishes no environment or reusable-callee identity, so a
         // token presenting either is not a Forgejo Actions token this rule
         // can authorize.
@@ -3412,17 +3346,9 @@ mod tests {
         assert!(unknown(&mut expired, past + Duration::from_secs(1)));
     }
 
-    #[test]
-    fn select_verified_selects_one_rule_and_denies_ambiguity() {
-        let catalog = ProviderCatalog::with_experimental_providers(
-            vec![
-                github_rule("release", &["refs/heads/main"], &["push"]),
-                forgejo_rule("nightly", 1),
-            ],
-            &[ProviderKind::ForgejoActions],
-        )
-        .expect("mixed catalog loads");
-        let github = GithubEvidence {
+    /// Verified GitHub evidence that `github_rule(.., &["refs/heads/main"], &["push"])` selects.
+    fn github_evidence() -> GithubEvidence {
+        GithubEvidence {
             repository_id: 42,
             repository_owner_id: 7,
             repository: "openbasil/basil".to_string(),
@@ -3438,8 +3364,12 @@ mod tests {
             run_attempt: 1,
             jti_digest: [1; 32],
             token_digest: [2; 32],
-        };
-        let forgejo = ForgejoEvidence {
+        }
+    }
+
+    /// Verified Forgejo evidence that `forgejo_rule(.., 1)` selects.
+    fn forgejo_evidence() -> ForgejoEvidence {
+        ForgejoEvidence {
             repository_id: 11,
             repository_owner_id: 3,
             repository: "forge/basil".to_string(),
@@ -3453,7 +3383,21 @@ mod tests {
             event_name: "push".to_string(),
             jti_digest: [3; 32],
             token_digest: [4; 32],
-        };
+        }
+    }
+
+    #[test]
+    fn select_verified_selects_one_rule_and_denies_ambiguity() {
+        let catalog = ProviderCatalog::with_experimental_providers(
+            vec![
+                github_rule("release", &["refs/heads/main"], &["push"]),
+                forgejo_rule("nightly", 1),
+            ],
+            &[ProviderKind::ForgejoActions],
+        )
+        .expect("mixed catalog loads");
+        let github = github_evidence();
+        let forgejo = forgejo_evidence();
 
         let selected = catalog
             .select_verified(&ProviderClaimEvidence::GithubActions(github.clone()))
@@ -3493,45 +3437,6 @@ mod tests {
         assert!(matches!(
             overlapping.select_verified(&ProviderClaimEvidence::GithubActions(github)),
             Err(FederationError::AmbiguousRule)
-        ));
-    }
-
-    #[test]
-    fn catalog_selects_one_exact_typed_rule() {
-        let catalog = ProviderCatalog::new(vec![github_rule("release", &["main"], &["push"])])
-            .expect("valid catalog");
-        let selected = catalog
-            .select_github(&GithubSelection {
-                repository_id: 42,
-                repository_owner_id: 7,
-                workflow_ref: "openbasil/basil/.github/workflows/release.yml@refs/heads/main",
-                workflow_sha: &"a".repeat(40),
-                ref_name: "main",
-                event_name: "push",
-                runner_environment: "github-hosted",
-                environment: None,
-            })
-            .expect("exact rule selected");
-        assert_eq!(selected.rule.id, "release");
-    }
-
-    #[test]
-    fn catalog_denies_no_match_and_near_miss() {
-        let catalog = ProviderCatalog::new(vec![github_rule("release", &["main"], &["push"])])
-            .expect("valid catalog");
-        let near_miss = GithubSelection {
-            repository_id: 42,
-            repository_owner_id: 7,
-            workflow_ref: "openbasil/basil/.github/workflows/release.yml@refs/heads/main",
-            workflow_sha: &"b".repeat(40),
-            ref_name: "main",
-            event_name: "push",
-            runner_environment: "github-hosted",
-            environment: None,
-        };
-        assert!(matches!(
-            catalog.select_github(&near_miss),
-            Err(FederationError::NoMatchingRule)
         ));
     }
 
@@ -4070,43 +3975,6 @@ mod tests {
     }
 
     #[test]
-    fn forgejo_selection_is_exact_and_kind_isolated() {
-        let catalog = ProviderCatalog::with_experimental_providers(
-            vec![
-                github_rule("release", &["main"], &["push"]),
-                forgejo_rule("nightly", 1),
-            ],
-            &[ProviderKind::ForgejoActions],
-        )
-        .expect("mixed catalog loads");
-        let selection = ForgejoSelection {
-            repository_id: 11,
-            repository_owner_id: 3,
-            workflow_ref: "forge/basil/.forgejo/workflows/release.yml@refs/heads/main",
-            ref_name: "refs/heads/main",
-            ref_type: "branch",
-            sha: &"b".repeat(40),
-            run_id: 900,
-            run_attempt: 1,
-        };
-        let selected = catalog
-            .select_forgejo(&selection)
-            .expect("exact forgejo rule selected");
-        assert_eq!(selected.rule.id, "nightly");
-
-        // A near miss (wrong attempt) selects nothing, and GitHub rules are
-        // invisible to Forgejo selection.
-        let near_miss = ForgejoSelection {
-            run_attempt: 2,
-            ..selection
-        };
-        assert!(matches!(
-            catalog.select_forgejo(&near_miss),
-            Err(FederationError::NoMatchingRule)
-        ));
-    }
-
-    #[test]
     fn forgejo_rule_configuration_is_validated_strictly() {
         let case = |mutate: fn(&mut ForgejoActionsRule)| {
             let mut rule = forgejo_rule("check", 1);
@@ -4176,18 +4044,13 @@ mod tests {
         ])
         .expect("disjoint rules");
         assert_eq!(catalog.rules().len(), 2);
-        let unknown = GithubSelection {
-            repository_id: 42,
-            repository_owner_id: 7,
-            workflow_ref: "openbasil/basil/.github/workflows/release.yml@refs/heads/main",
-            workflow_sha: &"a".repeat(40),
-            ref_name: "main",
-            event_name: "schedule",
-            runner_environment: "github-hosted",
-            environment: None,
+        let unknown = GithubEvidence {
+            ref_name: "main".to_string(),
+            event_name: "schedule".to_string(),
+            ..github_evidence()
         };
         assert!(matches!(
-            catalog.select_github(&unknown),
+            catalog.select_verified(&ProviderClaimEvidence::GithubActions(unknown)),
             Err(FederationError::NoMatchingRule)
         ));
     }

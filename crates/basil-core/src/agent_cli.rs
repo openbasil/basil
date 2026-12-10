@@ -850,9 +850,12 @@ pub(crate) struct InvocationConfigFile {
     /// The bound is per rule so one federated tenant's runs can never
     /// exhaust another tenant's tracking allowance.
     run_quota_buckets_per_rule: usize,
-    /// Require a freshness challenge on every sealed invocation, including
-    /// subject-key requests. Default `false`. Deployments that accept
-    /// courier-borne traffic (for example the NATS bridge) must enable this.
+    /// Require a single-use freshness challenge on every sealed invocation,
+    /// including subject-key requests. Default `false`. Proof-key
+    /// (federated) requests always require one. A courier listener forces
+    /// this for its own surface whatever the value here. The NATS bridge's
+    /// invocation-only (legacy) mode refuses a host listener that requires
+    /// challenges, so leave it off for that mode.
     require_challenge: bool,
 }
 
@@ -3486,7 +3489,7 @@ bundle = "/cfg/bundle.sealed"
         assert_eq!(defaults.run_quota_buckets_per_rule, 4096);
         assert!(
             !defaults.require_challenge,
-            "subject-key challenges are opt-in (courier deployments enable them)"
+            "subject-key challenges are opt-in on host listeners (a courier listener forces them)"
         );
 
         let config = temp_config(

@@ -64,9 +64,11 @@ pub struct InvocationRuntimeConfig {
     pub run_quota_buckets_per_rule: usize,
     /// Require a single-use freshness challenge on every sealed invocation,
     /// including subject-key requests. Proof-bound requests always require
-    /// one. Deployments that accept courier-borne traffic (for example the
-    /// NATS bridge) must enable this: without it a captured subject-key
-    /// envelope replays until claims expiry.
+    /// one. Without it a captured subject-key envelope replays until its
+    /// claims expire. A courier listener forces this to `true` for its own
+    /// surface (`new_with_invocation_config_for_named_listener`); the NATS
+    /// bridge's invocation-only (legacy) mode refuses a host listener that
+    /// requires challenges.
     pub require_challenge: bool,
     /// Fixed current time override for deterministic tests. Leave unset in
     /// production.
