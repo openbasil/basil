@@ -172,7 +172,7 @@ reason = "TODO: why is ~/gopath not an untracked input? (line 7)"
 [[allowed]]
 src = "scripts/normalize-release-workflow.py"
 path = "~/.cargo/bin"
-reason = "TODO: why is ~/.cargo/bin not an untracked input? (line 22)"
+reason = "TODO: why is ~/.cargo/bin not an untracked input? (line 19)"
 
 [[allowed]]
 src = "scripts/test-prefill-e2e.sh"

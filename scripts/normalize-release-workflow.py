@@ -11,10 +11,7 @@ import argparse
 import sys
 from pathlib import Path
 
-
-FRAGMENT_BEGIN = (
-    "  # BEGIN HAND-WRITTEN RELEASE JOBS: managed by just gen-release-workflow"
-)
+FRAGMENT_BEGIN = "  # BEGIN HAND-WRITTEN RELEASE JOBS: managed by just gen-release-workflow"
 
 REPLACEMENTS = (
     (

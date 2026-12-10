@@ -20,7 +20,6 @@ CLAUDE.md
 .claude
 .codex
 .codebase
-.beads
 .bv/
 .work/
 
@@ -31,3 +30,5 @@ interop-tests/go-spiffe/basil-interop-go-spiffe
 
 # loopd run briefs: per-run scratch, never tracked
 .loop-dev/briefs/
+# br doctor per-run artifacts
+.doctor/

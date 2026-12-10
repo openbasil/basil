@@ -1,0 +1,57 @@
+# .beads/policy.yaml: the loop's ticket statuses. The same file in every repository.
+# Source: skills/dev/loop-development/references/loopd/policy.yaml
+# What it is and how to change it: references/loopd/config.md, "The tracker's policy file".
+allow_bypass: false
+workflow:
+  strict: true
+  statuses: [
+    open,
+    in_progress,
+    blocked,
+    deferred,
+    needs_scope,
+    needs_owner,
+    released,
+    closed,
+    tombstone,
+  ]
+  status_groups:
+    ready: [ open ]
+  transitions:
+    initial: [
+      open,
+      in_progress,
+      blocked,
+      deferred,
+      needs_scope,
+      needs_owner,
+      released,
+    ]
+    open: [
+      in_progress,
+      blocked,
+      deferred,
+      needs_scope,
+      needs_owner,
+      released,
+      closed,
+    ]
+    in_progress: [
+      open,
+      blocked,
+      deferred,
+      needs_scope,
+      needs_owner,
+      released,
+      closed,
+    ]
+    blocked: [ open, in_progress, deferred, closed ]
+    deferred: [ open, closed ]
+    needs_scope: [ open, deferred, closed ]
+    needs_owner: [ open, deferred, closed ]
+    released: [ open, deferred, closed ]
+    closed: [ open ]
+  required_fields:
+    "needs_scope -> open": [ transition_comment ]
+    "needs_owner -> open": [ transition_comment ]
+    "released -> open": [ transition_comment ]
